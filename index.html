@@ -367,8 +367,10 @@ kbd{font-family:var(--body);font-weight:600;background:#fff7df;border:2px solid 
 
 </div>
 <script>
+window.ZBR_BUILD = 202612272218;
 window.ZBR_FIREBASE = {"apiKey": "AIzaSyCMdFNHkNPSGG3kC2GicK4feoQOb-KZnSs", "databaseURL": "https://zetabetarumble-default-rtdb.firebaseio.com"};
 window.ZBR_ICE = [];
+window.ZBR_RELAY = "https://young-band-bf87.zacharypgreenberg.workers.dev/";
 /* Party play through the Firebase Realtime Database. The game talks to a "room": it sets its own state and hears everyone else's.
    Here nothing connects one player's browser to another's. Each player writes their own state to the database and listens to their
    lobby there, so it works the same on any network: the same Wi-Fi, different Wi-Fi, a phone on mobile data.
@@ -392,12 +394,42 @@ window.ZBR_ICE = [];
   var mode = 'off', listT = null, lastList = null, said = '', ui = null;                                                                     // mode: off, browse, joining, in
   var tab = Math.random().toString(36).slice(2, 6) || 'tab0', myId = '', active = false, live = false, seated = false, gen = 0, es = null, offT = null, timer = null, why = '';
   var off = 0, tree = Object.create(null), others = Object.create(null), seenAt = Object.create(null), pending = {}, sent = {}, sending = false, lastSend = 0, pumpT = null, lastBeat = 0;
-  var me = { peer: '', kind: 'viewer', isMe: true, sameTab: true, presence: {} }, peersCb = null, connCb = null;
+  var BUILD = Number(g.ZBR_BUILD) || 0;                                  // which build of the game this page is. Players on different builds do not read each other's fast updates, so the panel says so plainly
+  var me = { peer: '', kind: 'viewer', isMe: true, sameTab: true, presence: { v: BUILD } }, peersCb = null, connCb = null;
   var FAST = { f: 1, pj: 1, lh: 1, pc: 1 }, RTC = g.RTCPeerConnection, links = Object.create(null), seq = 0, epoch = 0;
   var fastPend = {}, fastSent = {}, dbSeq = 0, inflight = 0, fastT = null, lastFast = 0, sendAt = {}, dbLag = 0, tick = 0;
   // Address finders for direct links, plus any relay servers the build was given (window.ZBR_ICE). A relay carries the fast traffic for
   // two players whose networks will not let them connect straight to each other, far quicker than the database can.
   var ICE = [{ urls: ['stun:stun.l.google.com:19302', 'stun:stun1.l.google.com:19302', 'stun:stun.cloudflare.com:3478'] }].concat(Array.isArray(g.ZBR_ICE) ? g.ZBR_ICE : []);
+  /* The relay. Two players whose networks will not let them link directly can still link through a relay server, which passes the fast
+     traffic along at full speed. The relay wants a pass that only lasts a day, and the secret that makes passes must not sit in this
+     public file, so a small service (ZBR_RELAY, a Cloudflare Worker) hands a pass to any signed-in player who asks.
+     Adding ?relayonly to the page's address makes this page use nothing but the relay, to check that it works. */
+  var RELAY = typeof g.ZBR_RELAY === 'string' && /^https?:\/\//.test(g.ZBR_RELAY) ? g.ZBR_RELAY : '', ONLY = /[?&]relayonly\b/.test(g.location.search || '');
+  var iceAt = 0, iceBusy = false, iceDone = false, iceTried = 0, iceNote = '';
+  function askIce() {
+    var a = A();
+    if (!RELAY || iceBusy || !a || !a.uid() || (iceAt && Date.now() - iceAt < 1800000)) return;
+    iceBusy = true; if (!iceTried) iceTried = Date.now();
+    a.token().then(function (t) { return g.fetch(RELAY, { headers: { Authorization: 'Bearer ' + t }, cache: 'no-store' }); }).then(function (r) {
+      if (!r.ok) throw new Error('the relay service said ' + r.status);
+      return r.json();
+    }).then(function (j) {
+      var list = [], i, e, urls;
+      if (j && Array.isArray(j.iceServers)) for (i = 0; i < j.iceServers.length; i++) {
+        e = j.iceServers[i]; if (!e || !e.username) continue;
+        urls = (Array.isArray(e.urls) ? e.urls : [e.urls]).filter(function (u) { return typeof u === 'string' && /^turns?:/.test(u) && !/:53(\?|$)/.test(u); });   // browsers refuse port 53
+        urls.sort(function (x, y) { return (/transport=tcp|^turns:/.test(x) ? 1 : 0) - (/transport=tcp|^turns:/.test(y) ? 1 : 0); });
+        if (urls.length) list.push({ urls: urls.slice(0, 4), username: String(e.username), credential: String(e.credential || '') });
+      }
+      if (!list.length) throw new Error('the relay service sent no relay');
+      ICE = [{ urls: ['stun:stun.l.google.com:19302', 'stun:stun.cloudflare.com:3478'] }].concat(list); iceAt = Date.now(); iceNote = '';
+    }).then(noop, function (e) { iceNote = String((e && e.message) || 'the relay service could not be reached'); iceAt = 0; }).then(function () {
+      var k; iceBusy = false; iceDone = true;
+      for (k in others) link(k);
+      note();
+    });
+  }
 
   function A() { return g.ZBR_ACCT || null; }
   function base() { return String(g.ZBR_FIREBASE.databaseURL).replace(/\/+$/, ''); }
@@ -429,10 +461,22 @@ window.ZBR_ICE = [];
     var el = g.document.getElementById('party-net'), n = 0, k;
     if (!el) return;
     for (k in others) n++;
-    el.textContent = mode === 'off' ? '' : mode === 'in' ? (live ? 'Connected to lobby ' + lobby + '.' + (n ? ' ' + n + (n === 1 ? ' other player here: ' : ' other players here: ') + how() + '.' + (dbLag && relayed() ? ' Server delay about ' + Math.round(dbLag / 10) * 10 + ' ms.' : '') : ' Nobody else is here yet.') : 'Connecting to lobby ' + lobby + '…' + (why ? ' (' + why + ')' : ''))
+    el.style.color = ''; el.style.fontWeight = '';
+    k = mode === 'in' && live ? clash() : '';
+    if (k) { el.textContent = k; el.style.color = '#b3262b'; el.style.fontWeight = '700'; return; }
+    el.textContent = mode === 'off' ? '' : mode === 'in' ? (live ? 'Connected to lobby ' + lobby + '.' + (n ? ' ' + n + (n === 1 ? ' other player here: ' : ' other players here: ') + how() + '.' + (dbLag && relayed() ? ' Server delay about ' + Math.round(dbLag / 10) * 10 + ' ms.' : '') + (RELAY && iceNote ? ' No relay: ' + iceNote + '.' : '') : ' Nobody else is here yet.') : 'Connecting to lobby ' + lobby + '…' + (why ? ' (' + why + ')' : ''))
       : mode === 'joining' ? 'Joining lobby ' + lobby + '…' : why ? 'Cannot read the lobby list yet (' + why + ').' : lastList ? 'The lobby list is live and refreshes every three seconds.' : 'Reading the lobby list…';
   }
-  function how() { var out = [], k, L; for (k in others) { L = links[k]; out.push(String(others[k].presence.n || 'Player').slice(0, 12) + (others[k].direct ? ' (direct link' + (L && L.rtt ? ', ' + L.rtt + ' ms' : '') + ')' : ' (through the server' + (others[k].hz ? ', ' + others[k].hz + ' updates a second' : '') + ')')); } return out.join(', '); }
+  /* Is anyone here on a different build of the game? Older and newer builds send fighters' positions differently, so they would load
+     into a match and each see an empty stage. */
+  function clash() {
+    var k, v, old = [], newer = false;
+    for (k in others) { v = Number(others[k].presence.v) || 0; if (v < BUILD) old.push(String(others[k].presence.n || 'Player').slice(0, 12)); else if (v > BUILD) newer = true; }
+    if (newer) return 'You are on an older version of the game than someone in this lobby, and you will not see each other in a match. Reload this page to get the new one.';
+    if (old.length) return old.join(' and ') + (old.length === 1 ? ' is' : ' are') + ' on an older version of the game, and you will not see each other in a match. Ask them to reload the page.';
+    return '';
+  }
+  function how() { var out = [], k, L; for (k in others) { L = links[k]; out.push(String(others[k].presence.n || 'Player').slice(0, 12) + (others[k].direct ? (L && L.relay ? ' (relay' : ' (direct link') + (L && L.rtt ? ', ' + L.rtt + ' ms' : '') + ')' : ' (through the server' + (others[k].hz ? ', ' + others[k].hz + ' updates a second' : '') + ')')); } return out.join(', '); }
   function list() { var out = [me], k; for (k in others) out.push(others[k]); return out; }
   function fire(joined, updated, left) {
     if ((joined && joined.length) || (left && left.length)) note();
@@ -477,7 +521,7 @@ window.ZBR_ICE = [];
     if (mode !== 'browse' || !active) return;
     if (!uid) { why = 'sign in to play online'; note(); listT = g.setTimeout(look, 2000); return; }
     myId = uid + '_' + tab;
-    rq('PUT', 'seats/0/' + myId, { hb: SV, n: a.name() }, true).then(function () { return rq('GET', 'seats'); }).then(function (j) {
+    rq('PUT', 'seats/0/' + myId, { hb: SV, n: a.name(), v: BUILD }, true).then(function () { return rq('GET', 'seats'); }).then(function (j) {
       var mine = j && j[0] && j[0][myId], now, out = [], n, k, row;
       if (my !== gen || mode !== 'browse') return;
       if (Array.isArray(j)) { var o = {}; j.forEach(function (v, i) { if (v) o[i] = v; }); j = o; }     // the database hands back a list when the lobby numbers run 0, 1, 2…
@@ -485,7 +529,7 @@ window.ZBR_ICE = [];
       now = mine && typeof mine.hb === 'number' ? mine.hb : Date.now() + off; off = now - Date.now();
       for (n in j) if (Object.prototype.hasOwnProperty.call(j, n) && /^\d{1,2}$/.test(n) && +n >= 1 && +n <= MAX_LOBBY && j[n] && typeof j[n] === 'object') {
         row = { n: +n, who: [] };
-        for (k in j[n]) if (Object.prototype.hasOwnProperty.call(j[n], k) && j[n][k] && typeof j[n][k].hb === 'number' && now - j[n][k].hb < STALE) row.who.push({ at: Number(j[n][k].at) || 0, n: String(j[n][k].n || 'Player').replace(/[\u0000-\u001f<>]/g, '').slice(0, 12) });
+        for (k in j[n]) if (Object.prototype.hasOwnProperty.call(j[n], k) && j[n][k] && typeof j[n][k].hb === 'number' && now - j[n][k].hb < STALE) row.who.push({ at: Number(j[n][k].at) || 0, v: Number(j[n][k].v) || 0, n: String(j[n][k].n || 'Player').replace(/[\u0000-\u001f<>]/g, '').slice(0, 12) });
         if (row.who.length) { row.who.sort(function (x, y) { return x.at - y.at; }); out.push(row); }
       }
       out.sort(function (x, y) { return x.n - y.n; });
@@ -502,7 +546,7 @@ window.ZBR_ICE = [];
     msg.textContent = (said ? said + ' ' : '') + (mode === 'joining' ? 'Joining lobby ' + lobby + '…' : !lastList ? 'Looking for open lobbies…' : !L.length ? 'No lobbies are open right now. Open one and your friends will see it here.' : L.length === 1 ? '1 lobby is open.' : L.length + ' lobbies are open.');
     L.forEach(function (r) {
       var li = d.createElement('li'), who = d.createElement('span'), b = d.createElement('b'), t = d.createElement('span'), btn = d.createElement('button'), full = r.who.length >= SEATS;
-      who.className = 'who'; b.textContent = 'LOBBY ' + r.n + ' · ' + Math.min(SEATS, r.who.length) + ' of ' + SEATS; t.textContent = r.who.slice(0, SEATS).map(function (w) { return w.n; }).join(', ');
+      who.className = 'who'; b.textContent = 'LOBBY ' + r.n + ' · ' + Math.min(SEATS, r.who.length) + ' of ' + SEATS; t.textContent = r.who.slice(0, SEATS).map(function (w) { return w.n + (w.v < BUILD ? ' (older version)' : w.v > BUILD ? ' (newer version)' : ''); }).join(', ');
       who.appendChild(b); who.appendChild(t);
       btn.type = 'button'; btn.className = 'btn'; btn.textContent = full ? 'Full' : 'Join'; btn.disabled = full || mode !== 'browse';
       btn.addEventListener('click', function () { join(r.n, false); });
@@ -517,8 +561,8 @@ window.ZBR_ICE = [];
     var a = A(), uid = a && a.uid(), my;
     if (!uid || !active) return;
     if (listT) { g.clearTimeout(listT); listT = null; }
-    quit(); my = gen; myId = uid + '_' + tab; lobby = n; mode = again ? 'in' : 'joining'; said = ''; label(); draw();
-    rq('PUT', 'seats/' + n + '/' + myId, { hb: SV, at: SV, n: a.name() }).then(function () { return rq('GET', 'seats/' + n); }).then(function (j) {
+    quit(); my = gen; myId = uid + '_' + tab; lobby = n; mode = again ? 'in' : 'joining'; said = ''; label(); draw(); askIce();
+    rq('PUT', 'seats/' + n + '/' + myId, { hb: SV, at: SV, n: a.name(), v: BUILD }).then(function () { return rq('GET', 'seats/' + n); }).then(function (j) {
       var mine = j && j[myId], now, alive = [], rank = 0, k, i;
       if (my !== gen) { drop('seats/' + n + '/' + myId); return; }
       if (!mine || typeof mine.hb !== 'number') throw new Error('the seat did not save');
@@ -590,7 +634,7 @@ window.ZBR_ICE = [];
   }
   function wire2(id, L, dc) {
     L.dc = dc;
-    dc.onopen = function () { if (L.dc !== dc) return; L.open = true; L.tries = 0; L.rq = 0; if (L.dead) { g.clearTimeout(L.dead); L.dead = null; } mark(id); };
+    dc.onopen = function () { if (L.dc !== dc) return; L.open = true; L.tries = 0; L.rq = 0; L.relay = false; if (L.dead) { g.clearTimeout(L.dead); L.dead = null; } mark(id); route(L); };
     dc.onclose = function () { if (L.dc === dc && L.pc) lost(id, L, L.pc); };
     dc.onmessage = function (ev) {
       var m = null, o = others[id], k, any = false;
@@ -604,8 +648,22 @@ window.ZBR_ICE = [];
       if (any) { o.cnt = (o.cnt | 0) + 1; if (typeof m.t === 'number') stamp(o, m.t); fire(null, [o]); }
     };
   }
+  /* Which way did the link go: straight across, or through the relay? The browser knows which pair of addresses it settled on. */
+  function route(L) {
+    var pc = L.pc;
+    if (!pc || !pc.getStats) return;
+    pc.getStats().then(function (rep) {
+      var pair = null, a, b;
+      rep.forEach(function (x) { if (x.type === 'transport' && x.selectedCandidatePairId) pair = rep.get(x.selectedCandidatePairId) || pair; });
+      if (!pair) rep.forEach(function (x) { if (x.type === 'candidate-pair' && x.nominated && x.state === 'succeeded') pair = x; });
+      if (!pair || L.pc !== pc) return;
+      a = rep.get(pair.localCandidateId); b = rep.get(pair.remoteCandidateId);
+      a = !!((a && a.candidateType === 'relay') || (b && b.candidateType === 'relay'));
+      if (a !== !!L.relay) { L.relay = a; note(); }
+    }, noop);
+  }
   function newPc(id, L) {
-    var pc = new RTC({ iceServers: ICE });
+    var pc = new RTC(ONLY ? { iceServers: ICE, iceTransportPolicy: 'relay' } : { iceServers: ICE });
     L.pc = pc; L.dc = null; L.open = false; L.answered = false;
     pc.onconnectionstatechange = function () { if (L.pc === pc && (pc.connectionState === 'failed' || pc.connectionState === 'closed')) lost(id, L, pc); };
     if (L.dead) g.clearTimeout(L.dead);
@@ -615,6 +673,7 @@ window.ZBR_ICE = [];
   function link(id) {
     var L = links[id], raw, m = null, pc, my = gen;
     if (!RTC || !seated || !others[id]) return;
+    if (RELAY && !iceDone && !(iceTried && Date.now() - iceTried > 5000)) { askIce(); return; }      // wait a moment for the relay pass, so the first try can use it
     if (!L) L = links[id] = { tries: 0, next: 0, open: false, seen: '', rq: 0 };
     if (myId < id && !L.pc && L.tries < 3 && Date.now() >= L.next) {                     // make the offer
       L.tries++; L.e = (++epoch) + '.' + Date.now().toString(36); pc = newPc(id, L);
@@ -686,7 +745,9 @@ window.ZBR_ICE = [];
       raw = p[k];
       if (FAST[k] === 1) {                                           // a fast key: numbered by its sender. Over a direct link it comes that way instead; an older number than the last one used arrived out of order
         if (o.direct) continue;
-        i = raw.indexOf('|'); q = i > 0 ? parseInt(raw, 10) : 0; o.raw[k] = raw;
+        i = /^\d+,\d+\|/.test(raw) ? raw.indexOf('|') : -1; o.raw[k] = raw;
+        if (i < 0) { try { o.presence[k] = JSON.parse(raw); changed = true; fast = true; } catch (e) {} continue; }
+        q = parseInt(raw, 10);
         if (!(q > (o.dq[k] || 0))) continue;
         o.dq[k] = q; if (k === 'f') { q = +raw.slice(raw.indexOf(',') + 1, i); if (q > 0) stamp(o, q); } raw = raw.slice(i + 1); fast = true;
       } else o.raw[k] = raw;
@@ -745,6 +806,8 @@ window.ZBR_ICE = [];
     tick++;
     for (id in others) { others[id].hz = others[id].cnt | 0; others[id].cnt = 0; }                       // how many updates each player sent in the last second
     if (tick % 2 === 0) for (id in links) if (links[id].open) try { links[id].dc.send(JSON.stringify({ ping: now })); } catch (e) {}
+    if (tick % 5 === 0) for (id in links) if (links[id].open) route(links[id]);
+    if (RELAY && !iceDone) for (id in others) link(id);
     note();
   }, 1000);
 
@@ -1014,7 +1077,7 @@ window.ZBR_FIREBASE = {"apiKey": "AIzaSyCMdFNHkNPSGG3kC2GicK4feoQOb-KZnSs", "dat
   var where = { s: 'boot', m: '', f: '' }, putAt = 0, putT = null, pollT = null, panel = null, rows = null, lastSent = '';
   function line() {
     var L = g.ZBR_LOBBY ? g.ZBR_LOBBY() : null;
-    return { n: sess.name, s: where.s, m: where.m, f: where.f, l: L ? L.n : 0, z: L ? L.size : 0 };
+    return { n: sess.name, s: where.s, m: where.m, f: where.f, l: L ? L.n : 0, z: L ? L.size : 0, v: Number(g.ZBR_BUILD) || 0 };
   }
   function says(o) {
     var f = typeof o.f === 'string' && o.f ? o.f.slice(0, 16) : '', as = f ? ' as ' + f : '', lob = o.l > 0 ? 'lobby ' + (o.l | 0) : 'a lobby';
@@ -1047,6 +1110,14 @@ window.ZBR_FIREBASE = {"apiKey": "AIzaSyCMdFNHkNPSGG3kC2GicK4feoQOb-KZnSs", "dat
     });
     if (list.length > 12) { li = g.document.createElement('li'); li.textContent = 'and ' + (list.length - 12) + ' more'; rows.appendChild(li); }
     panel.querySelector('p').textContent = list.length <= 1 ? 'Nobody else is online right now.' : '';
+    // someone online has a newer build than this page: say so, with a button, before anyone tries to play across the two
+    k = list.some(function (e) { return (Number(e.o.v) || 0) > (Number(g.ZBR_BUILD) || 0); });
+    if (k && !panel.querySelector('#online-new')) {
+      li = g.document.createElement('div'); li.id = 'online-new'; li.style.cssText = 'margin-top:8px;padding-top:8px;border-top:2px solid var(--parch2);color:#b3262b;font-weight:700;font-size:13px';
+      li.appendChild(g.document.createTextNode('A newer version of the game is out. '));
+      a = g.document.createElement('button'); a.type = 'button'; a.className = 'btn'; a.style.cssText = 'font-size:9px;padding:8px 10px;margin-top:6px;display:block'; a.textContent = 'Reload to update';
+      a.addEventListener('click', function () { g.location.reload(); }); li.appendChild(a); panel.appendChild(li);
+    }
     panel.hidden = false;
   }
   function poll() {
