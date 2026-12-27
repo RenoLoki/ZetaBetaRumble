@@ -63,6 +63,8 @@ button,input,select{font:inherit;color:inherit}
 .card .ex.bar.hot i{background:#ffe27a}
 #movename{position:absolute;left:calc(var(--u)*5);top:calc(var(--u)*5);max-width:60%;font-family:var(--body);font-weight:600;font-size:calc(var(--u)*7 + 4px);line-height:1.3;color:#fff;background:rgba(27,23,48,.8);border-left:calc(var(--u)*2) solid var(--gold);padding:calc(var(--u)*2) calc(var(--u)*4)}
 #movename:empty{display:none}
+#infscore{position:absolute;left:calc(var(--u)*5);top:calc(var(--u)*5);font-family:var(--display);font-size:calc(var(--u)*4 + 4px);white-space:pre;color:var(--gold);background:rgba(27,23,48,.8);border-left:calc(var(--u)*2) solid var(--gold);padding:calc(var(--u)*2) calc(var(--u)*4)}
+#infscore:empty{display:none}
 #movename small{display:block;font-weight:400;font-size:.8em;color:#d9cdf2}
 #topbtns{position:absolute;top:calc(var(--u)*4);right:calc(var(--u)*4);display:flex;gap:calc(var(--u)*3);pointer-events:auto}
 #topbtns button{font-family:var(--display);font-size:calc(var(--u)*5 + 3px);padding:6px 8px;background:rgba(27,23,48,.8);border:2px solid var(--parch2);color:var(--parch);cursor:pointer}
@@ -73,6 +75,7 @@ button,input,select{font:inherit;color:inherit}
     <div id="banner" aria-live="polite"></div>
     <div id="cards"></div>
     <div id="movename" aria-live="off"></div>
+    <div id="infscore" aria-live="polite"></div>
     <div id="topbtns"><button id="btn-clutch" type="button" hidden>Clutch: off</button><button id="btn-dummy" type="button" hidden>Add dummy</button><button id="btn-reset" type="button" hidden>Reset</button><button id="btn-mute" type="button" aria-pressed="false">Sound on</button><button id="btn-leave" type="button">Leave match</button></div>
   </div>
 </div>
@@ -261,6 +264,13 @@ claude-header{display:flex;align-items:center;justify-content:flex-end;gap:8px;m
       </div>
       <p class="note">Lobbies hold four players. Opening the site puts you in the first lobby with a free place. To bring a friend into this one, send them this link; if it is full they go to the next lobby.</p>
       <div class="row"><input id="party-link" readonly aria-label="Party link" style="flex:1;min-width:0;font:inherit;padding:6px 8px;background:#1b1730;color:#fff4dc;border:3px solid #14101f"><button class="btn alt" id="btn-copy" type="button">Copy link</button></div>
+    </aside>
+    <aside class="panel side" id="side-infinite" hidden aria-labelledby="h-infinite">
+      <h2 id="h-infinite">INFINITE MODE</h2>
+      <p id="inf-best" style="margin:0;font-family:var(--display);font-size:14px;line-height:1.4;color:var(--wood-d)">YOUR BEST: 0</p>
+      <p id="inf-char" style="margin:.5em 0 0;font-family:var(--display);font-size:11px;line-height:1.4;color:var(--berry)"></p>
+      <p style="margin:.6em 0 0">You get three stocks. The computer sends in one random fighter after another, each with a single stock, until your stocks run out. Your score is how many you knock out, and each fighter keeps a best score of its own.</p>
+      <p class="note">Your damage carries over from one opponent to the next. <span id="inf-note"></span></p>
     </aside>
     <aside class="panel side" id="side-practice" hidden aria-labelledby="h-practice">
       <h2 id="h-practice">PRACTICE</h2>
@@ -535,7 +545,7 @@ window.ZBR_FIREBASE = {"apiKey": "AIzaSyCMdFNHkNPSGG3kC2GicK4feoQOb-KZnSs", "dat
 (function (g) {
   'use strict';
   var CFG = g.ZBR_FIREBASE && g.ZBR_FIREBASE.apiKey && g.ZBR_FIREBASE.databaseURL ? g.ZBR_FIREBASE : null;
-  var SKEY = 'zbr-acct-session', DKEY = 'zbr-acct-data:', EMAIL = '@zbr.example.com', sess = null, data = { unlocks: {} }, dirty = {}, box = null, busy = false, msg = '';
+  var SKEY = 'zbr-acct-session', DKEY = 'zbr-acct-data:', EMAIL = '@zbr.example.com', sess = null, data = { unlocks: {} }, dirty = {}, box = null, busy = false, msg = '', why = '', gate = null;
   function ls(k, v) { try { if (v === undefined) return g.localStorage.getItem(k); if (v === null) g.localStorage.removeItem(k); else g.localStorage.setItem(k, v); } catch (e) {} return null; }
   function parse(s) { try { return JSON.parse(s); } catch (e) { return null; } }
   function clean(d) {
@@ -561,11 +571,11 @@ window.ZBR_FIREBASE = {"apiKey": "AIzaSyCMdFNHkNPSGG3kC2GicK4feoQOb-KZnSs", "dat
     return post('https://securetoken.googleapis.com/v1/token?key=' + encodeURIComponent(CFG.apiKey), 'grant_type=refresh_token&refresh_token=' + encodeURIComponent(sess.refresh), true).then(function (j) {
       if (!sess) throw new Error('SIGNED_OUT');
       sess.token = String(j.id_token || ''); sess.refresh = String(j.refresh_token || sess.refresh); sess.exp = Date.now() + (Number(j.expires_in) || 3600) * 1000; keep(); return sess.token;
-    }, function (e) { if (/TOKEN_EXPIRED|USER_DISABLED|USER_NOT_FOUND|INVALID_REFRESH_TOKEN|INVALID_GRANT/.test(e.message)) { out(); draw(); } throw e; });
+    }, function (e) { if (/TOKEN_EXPIRED|USER_DISABLED|USER_NOT_FOUND|INVALID_REFRESH_TOKEN|INVALID_GRANT/.test(e.message)) { out(); wear(''); door(); draw(); } throw e; });
   }
-  function db(method, path, body) {
+  function db(method, path, body, query) {
     return token().then(function (t) {
-      return g.fetch(String(CFG.databaseURL).replace(/\/+$/, '') + '/' + path + '.json?auth=' + encodeURIComponent(t), { method: method, headers: body === undefined ? {} : { 'Content-Type': 'application/json' }, body: body === undefined ? undefined : JSON.stringify(body) });
+      return g.fetch(String(CFG.databaseURL).replace(/\/+$/, '') + '/' + path + '.json?' + (query ? query + '&' : '') + 'auth=' + encodeURIComponent(t), { method: method, headers: body === undefined ? {} : { 'Content-Type': 'application/json' }, body: body === undefined ? undefined : JSON.stringify(body) });
     }).then(function (r) { if (!r.ok) throw new Error('DB_' + r.status); return r.json(); });
   }
   /* Bring this browser and the account into line. Counts only ever go up, so the larger of the two wins. */
@@ -589,7 +599,11 @@ window.ZBR_FIREBASE = {"apiKey": "AIzaSyCMdFNHkNPSGG3kC2GicK4feoQOb-KZnSs", "dat
   }
   function nick() { return g.document.getElementById('nick'); }
   function localWins() { var n = nick(), v = ls('zbr-shul-wins:' + encodeURIComponent(String((n && n.value) || 'Player').trim().toLowerCase())); return Math.max(0, parseInt(v, 10) || 0); }
-  function wear(name) { var n = nick(); if (!n) return; n.value = name; try { n.dispatchEvent(new g.Event('input', { bubbles: true })); } catch (e) {} }
+  function wear(name) {                                             // signed in: the player's name is the username, and stays that way
+    var n = nick(); if (!n) return;
+    n.readOnly = !!name; n.title = name ? 'Your name is your account username while you are signed in.' : '';
+    if (name && n.value !== name) { n.value = name; try { n.dispatchEvent(new g.Event('input', { bubbles: true })); } catch (e) {} }
+  }
   function sign(create, name, pw) {
     name = String(name || '').trim().toLowerCase(); pw = String(pw || '');
     if (!/^[a-z0-9_-]{3,12}$/.test(name)) return Promise.reject(new Error('BAD_NAME'));
@@ -631,19 +645,22 @@ window.ZBR_FIREBASE = {"apiKey": "AIzaSyCMdFNHkNPSGG3kC2GicK4feoQOb-KZnSs", "dat
     if (sess) {
       w = Math.max(0, data.unlocks.shulWins | 0);
       box.appendChild(el('p', 'Signed in as ' + sess.name + '.'));
-      box.appendChild(el('p', w >= 10 ? 'Sid: unlocked.' : 'Shulminator wins: ' + w + ' of 10. Ten unlock a new fighter.'));
-      box.appendChild(el('p', 'Your unlocks are saved to this account and follow you to any device you sign in on.', 'note'));
+      box.appendChild(el('p', w >= 10 ? 'Sid: unlocked.' : 'Shulminator wins: ' + w + ' of ???. Enough of them unlock a new fighter.'));
+      box.appendChild(el('p', 'Infinite mode best: ' + Math.max(0, data.unlocks.infBest | 0) + (data.unlocks.infBest === 1 ? ' knock-out.' : ' knock-outs.')));
+      p = Object.keys(data.unlocks).filter(function (k) { return k.indexOf('infBest_') === 0 && data.unlocks[k] > 0 && g.RO && g.RO.CHARS; }).map(function (k) { var id = k.slice(8), nm = id; g.RO.CHARS.forEach(function (C) { if (C.id === id) nm = C.name; }); return nm + ' ' + data.unlocks[k]; });
+      if (p.length) box.appendChild(el('p', 'By fighter: ' + p.join(', ') + '.', 'note'));
+      box.appendChild(el('p', 'Your unlocks and best scores are saved to this account and follow you to any device you sign in on.', 'note'));
       row = el('div', null, 'row'); a = el('button', 'Sign out', 'btn alt'); a.type = 'button'; a.id = 'acct-out';
-      a.addEventListener('click', function () { out(); msg = 'Signed out.'; draw(); }); row.appendChild(a); box.appendChild(row);
+      a.addEventListener('click', function () { out(); wear(''); msg = 'Signed out.'; door(); draw(); }); row.appendChild(a); box.appendChild(row);
     } else {
-      box.appendChild(el('p', 'Sign in to keep your unlocks on any device. New here? Pick a username and a password and press Create account.'));
+      box.appendChild(el('p', why || 'Sign in to play online and to keep your unlocks on any device. New here? Pick a username and a password and press Create account.'));
       box.appendChild(field('Username', 'text', 'acct-name')); box.appendChild(field('Password', 'password', 'acct-pass'));
       row = el('div', null, 'row'); a = el('button', 'Sign in', 'btn'); b = el('button', 'Create account', 'btn alt'); a.type = b.type = 'button'; a.id = 'acct-in'; b.id = 'acct-new'; a.disabled = b.disabled = busy;
       row.appendChild(a); row.appendChild(b); box.appendChild(row);
       u = box.querySelector('#acct-name'); p = box.querySelector('#acct-pass');
       var go = function (create) {
         if (busy) return; busy = true; msg = create ? 'Creating your account…' : 'Signing in…'; var nm = u.value, pw = p.value; draw();
-        sign(create, nm, pw).then(function () { busy = false; msg = ''; draw(); }, function (e) { busy = false; msg = say(e); draw(); var f = box.querySelector('#acct-name'); if (f) f.value = nm; });
+        sign(create, nm, pw).then(function () { var viaGate = !!gate; busy = false; msg = ''; door(); draw(); if (viaGate && typeof g.ZBR_ENTER === 'function') try { g.ZBR_ENTER(); } catch (e) {} }, function (e) { busy = false; msg = say(e); draw(); var f = box.querySelector('#acct-name'); if (f) f.value = nm; });
       };
       a.addEventListener('click', function () { go(false); }); b.addEventListener('click', function () { go(true); });
       p.addEventListener('keydown', function (e) { if (e.key === 'Enter') go(false); });
@@ -651,15 +668,60 @@ window.ZBR_FIREBASE = {"apiKey": "AIzaSyCMdFNHkNPSGG3kC2GicK4feoQOb-KZnSs", "dat
     }
     if (msg) { w = el('p', msg); w.id = 'acct-msg'; w.setAttribute('role', 'status'); box.appendChild(w); }
   }
+  /* The front door. With accounts set up, the site asks everyone to sign in before anything else, so every player is a known account and
+     everything they unlock is kept. It covers the page and keeps key presses away from the game until someone is signed in. */
+  function door() {
+    var d = g.document, card, inner, f;
+    if (!d.body) return;
+    if (!CFG || sess) { if (gate) { gate.remove(); gate = null; box = null; why = ''; } return; }
+    if (gate) return;
+    gate = el('div'); gate.id = 'acct-gate'; gate.setAttribute('role', 'dialog'); gate.setAttribute('aria-modal', 'true'); gate.setAttribute('aria-label', 'Sign in to Zeta Beta Rumble');
+    gate.style.cssText = 'position:fixed;top:0;left:0;right:0;bottom:0;z-index:99999;display:flex;align-items:center;justify-content:center;padding:16px;background:rgba(20,16,31,.97);overflow:auto';
+    card = el('div', null, 'panel'); card.style.cssText = 'width:100%;max-width:440px;padding:18px';
+    card.appendChild(el('h2', 'ZETA BETA RUMBLE')); inner = el('div'); inner.id = 'acct-gate-box'; card.appendChild(inner); gate.appendChild(card); d.body.appendChild(gate);
+    box = inner; msg = ''; why = 'Sign in to play. New here? Pick a username and a password and press Create account.'; draw();
+    f = inner.querySelector('#acct-name'); if (f) try { f.focus(); } catch (e) {}
+  }
+  function guard(e) {
+    var t = e.target, inside = !!(gate && t && gate.contains(t));
+    if (!gate) return;
+    if (inside && /INPUT/.test(t.tagName)) return;                                   // typing in the form: the game ignores keys aimed at a text box
+    e.stopImmediatePropagation();
+    if (!(inside && t.tagName === 'BUTTON') && e.key !== 'Tab') e.preventDefault();  // a button in the form still works; nothing behind it does
+  }
+  g.addEventListener('keydown', guard, true); g.addEventListener('keyup', guard, true);
   g.ZBR_ACCT = {
     ready: !!CFG,
     uid: function () { return sess ? sess.uid : null; },
     name: function () { return sess ? sess.name : ''; },
     num: function (k) { return Math.max(0, Number(data.unlocks[k]) || 0); },
     set: function (k, v) { if (!sess || !/^[A-Za-z0-9_]{1,24}$/.test(k)) return; v = Math.max(0, Math.floor(Number(v) || 0)); if (data.unlocks[k] === v) return; data.unlocks[k] = v; dirty[k] = v; keep(); flush(); draw(); },
-    render: function (target) { box = target; msg = ''; draw(); }
+    render: function (target, reason) { box = target; msg = ''; why = reason || ''; draw(); }
   };
-  if (sess) g.setTimeout(function () { sync().then(function () {}, function () {}); }, 1200);
+  /* Match records. The game saves and reads matches through a small "store" interface; here that interface is backed by the same database.
+     A match is written once, under its own id, by whichever signed-in player in it gets there first. */
+  var STORE = {
+    doc: function (path) {
+      return { set: function (d) { return /^matches\/[A-Za-z0-9_-]{1,60}$/.test(path) ? db('PUT', path, d).then(function () {}) : Promise.reject(new Error('BAD_PATH')); } };
+    },
+    collection: function (name) {
+      var lim = 500, q = { orderBy: function () { return q; }, limit: function (n) { lim = Math.max(1, Math.min(1000, n | 0)); return q; },
+        get: function () {
+          if (name !== 'matches') return Promise.reject(new Error('BAD_PATH'));
+          return db('GET', 'matches', undefined, 'orderBy=' + encodeURIComponent('"at"') + '&limitToLast=' + lim).then(function (j) {
+            var docs = [], k;
+            if (j && typeof j === 'object') for (k in j) if (Object.prototype.hasOwnProperty.call(j, k) && j[k] && typeof j[k] === 'object') (function (id, d) { docs.push({ id: id, exists: true, data: function () { return d; } }); })(k, j[k]);
+            docs.sort(function (a, b) { return (Number(b.data().at) || 0) - (Number(a.data().at) || 0); });
+            return { docs: docs, size: docs.length, empty: !docs.length };
+          });
+        } };
+      return q;
+    }
+  };
+  if (g.claude && typeof g.claude.use === 'function') (function (was) { g.claude = { use: function (n) { return n === 'db' ? Promise.resolve(CFG ? STORE : null) : was(n); } }; })(g.claude.use);
+  function settle() { if (sess) wear(sess.name); door(); }
+  if (g.document.readyState === 'loading') g.document.addEventListener('DOMContentLoaded', function () { g.setTimeout(settle, 0); }); else g.setTimeout(settle, 0);
+  if (sess) g.setTimeout(function () { settle(); sync().then(function () {}, function () {}); }, 1200);
 })(window);
 
 </script>
@@ -681,7 +743,7 @@ window.ZBR_FIREBASE = {"apiKey": "AIzaSyCMdFNHkNPSGG3kC2GicK4feoQOb-KZnSs", "dat
       soft: [{ x0: 118, x1: 194, y: 148 }, { x0: 286, x1: 362, y: 148 }, { x0: 204, x1: 276, y: 108 }], spawns: [[172, 190], [308, 190], [156, 148], [324, 148]] },
     { id: 2, name: 'Bierhalle', blurb: 'One long table down the middle and a chandelier wreath high on each side.', solid: FLOOR, blast: BLAST,
       soft: [{ x0: 174, x1: 306, y: 152 }, { x0: 118, x1: 170, y: 108 }, { x0: 310, x1: 362, y: 108 }], spawns: [[146, 190], [334, 190], [206, 152], [274, 152]] },
-    { id: 3, name: 'Ivy Patio', blurb: 'Four big wooden letters on the ivy wall. Their tops make a broken upper floor.', solid: FLOOR, blast: BLAST,
+    { id: 3, name: 'TOLI', blurb: 'Four big wooden letters on the ivy wall. Their tops make a broken upper floor.', solid: FLOOR, blast: BLAST,
       soft: [{ x0: 124, x1: 166, y: 124 }, { x0: 186, x1: 228, y: 124 }, { x0: 252, x1: 294, y: 124 }, { x0: 314, x1: 356, y: 124 }], spawns: [[172, 190], [308, 190], [207, 124], [273, 124]] }
   ];
   RO.STAGE = RO.STAGES[0];
@@ -823,20 +885,24 @@ window.ZBR_FIREBASE = {"apiKey": "AIzaSyCMdFNHkNPSGG3kC2GicK4feoQOb-KZnSs", "dat
   };
 
   var DK_KIT = {
-    gn: { nm: 'Bottle tap', total: 16, swing: [70, -10], hits: [hit(4, 6, 17, 17, 18, 14, 4, 1.3, 0.5, 40)] },
-    gs: { nm: 'Stumble haymaker', total: 30, pose: 'punch', swing: [-10, -10], imp: [[5, 2.6, null]], fx: 'dust', hits: [hit(9, 13, 20, 14, 26, 18, 13, 2.2, 3.3, 34)] },
-    gu: { nm: 'Hiccup', total: 26, pose: 'head', up: true, imp: [[5, null, -2.4]], hits: [hit(5, 10, 4, 36, 22, 24, 9, 2.4, 2.5, 84)] },
-    gd: { nm: 'Spilled drink', total: 28, pose: 'cast', swing: [-60, -60], fx: 'spill', hits: [hit(8, 14, 8, 4, 44, 10, 7, 2.0, 1.4, 75)] },
-    an: { nm: 'Barrel roll', total: 26, pose: 'flip', hits: [hit(5, 17, 0, 16, 34, 32, 7, 1.7, 1.6, 45, { away: true })] },
-    as: { nm: 'Flying elbow', total: 26, pose: 'punch', swing: [-25, -25], hits: [hit(6, 11, 18, 14, 24, 20, 9, 2.0, 2.8, 36)] },
-    ab: { nm: 'Bottle backhand', total: 26, swing: [100, 230], hits: [hit(6, 10, -20, 17, 28, 20, 10, 2.2, 3.0, 146)] },
-    au: { nm: 'Smoke ring', total: 28, pose: 'head', up: true, fx: 'ring', hits: [hit(6, 18, 2, 42, 24, 22, 6, 1.8, 2.0, 90)] },
+    gn: { nm: 'Bottle tap', total: 13, swing: [70, -10], hits: [hit(3, 5, 17, 17, 18, 14, 4, 1.3, 0.5, 40)] },
+    gs: { nm: 'Stumble haymaker', total: 25, pose: 'punch', swing: [-10, -10], imp: [[4, 2.8, null]], fx: 'dust', hits: [hit(7, 11, 20, 14, 26, 18, 13, 2.2, 3.3, 34)] },
+    gu: { nm: 'Hiccup', total: 22, pose: 'head', up: true, imp: [[4, null, -2.4]], hits: [hit(4, 9, 4, 36, 22, 24, 9, 2.4, 2.5, 84)] },
+    gd: { nm: 'Spilled drink', total: 23, pose: 'cast', swing: [-60, -60], fx: 'spill', hits: [hit(6, 12, 8, 4, 44, 10, 7, 2.0, 1.4, 75)] },
+    an: { nm: 'Barrel roll', total: 23, pose: 'flip', hits: [hit(4, 16, 0, 16, 34, 32, 7, 1.7, 1.6, 45, { away: true })] },
+    as: { nm: 'Flying elbow', total: 22, pose: 'punch', swing: [-25, -25], hits: [hit(5, 10, 18, 14, 24, 20, 9, 2.0, 2.8, 36)] },
+    ab: { nm: 'Bottle backhand', total: 22, swing: [100, 230], hits: [hit(5, 9, -20, 17, 28, 20, 10, 2.2, 3.0, 146)] },
+    au: { nm: 'Smoke ring', total: 24, pose: 'head', up: true, fx: 'ring', hits: [hit(5, 17, 2, 42, 24, 22, 6, 1.8, 2.0, 90)] },
     ad: { nm: 'Keg stand', total: 30, pose: 'cast', rot: 2, swing: [90, 90], plunge: { hold: 9, land: 13, vy: 5.4 }, hits: [hit(9, 9, 0, 0, 18, 16, 10, 1.8, 2.2, -80, { id: 1 }), hit(14, 17, 0, 5, 38, 12, 5, 2.0, 1.0, 70, { away: true })] },
-    sn: { nm: 'Fire breath', total: 44, pose: 'head', fx: 'flame', hits: [hit(14, 16, 32, 20, 44, 20, 3, 0.5, 0.1, 30), hit(18, 20, 34, 20, 48, 22, 3, 0.5, 0.1, 30, { id: 1 }), hit(22, 24, 36, 20, 52, 24, 3, 0.5, 0.1, 30, { id: 2 }), hit(26, 30, 38, 20, 54, 26, 8, 2.2, 2.6, 40, { id: 3 })] },
-    ss: { nm: 'Drunken lunge', total: 34, pose: 'punch', swing: [20, -30], fx: 'dust', hold: [6, 18, 3.8, null], inv: [4, 10], once: true, hits: [hit(10, 18, 10, 14, 26, 22, 9, 2.2, 2.4, 45)] },
-    sb: { nm: 'Lean back', total: 34, pose: 'lean', swing: [140, -20], inv: [2, 16], imp: [[3, -1.8, null]], hits: [hit(18, 22, 18, 16, 28, 20, 10, 2.3, 2.8, 40)] },
-    su: { nm: 'Bottle rocket', total: 40, pose: 'cast', swing: [-90, -90], fx: 'jet', fxc: 1, imp: [[9, 0.7, -6.2]], helpless: true, hits: [hit(9, 22, 2, 26, 24, 36, 8, 2.3, 2.2, 84)] },
-    sd: { nm: 'Chug', total: 38, pose: 'drink', fx: 'bubbles', buff: [24, 660] }
+    sn: { nm: 'Fire breath', total: 36, pose: 'head', fx: 'flame', fuel: true,
+      txt: 'A mouthful of the strong stuff over a lighter: four hits of flame straight ahead for 17% in all, and the last one launches. Every beer in him makes the flame reach further, up to half again as far on three.',
+      hits: [hit(10, 12, 32, 20, 44, 20, 3, 0.5, 0.1, 30), hit(14, 16, 34, 20, 48, 22, 3, 0.5, 0.1, 30, { id: 1 }), hit(18, 20, 36, 20, 52, 24, 3, 0.5, 0.1, 30, { id: 2 }), hit(22, 26, 38, 20, 54, 26, 8, 2.2, 2.6, 40, { id: 3 })] },
+    ss: { nm: 'Drunken lunge', total: 29, pose: 'punch', swing: [20, -30], fx: 'dust', hold: [5, 16, 4.2, null], inv: [3, 9], once: true, hits: [hit(8, 16, 10, 14, 26, 22, 9, 2.2, 2.4, 45)] },
+    sb: { nm: 'Lean back', total: 28, pose: 'lean', swing: [140, -20], inv: [2, 13], imp: [[3, -1.8, null]], hits: [hit(14, 18, 18, 16, 28, 20, 10, 2.3, 2.8, 40)] },
+    su: { nm: 'Bottle rocket', total: 36, pose: 'cast', swing: [-90, -90], fx: 'jet', fxc: 1, imp: [[7, 0.7, -6.6]], helpless: true, hits: [hit(7, 20, 2, 26, 24, 36, 8, 2.3, 2.2, 84)] },
+    sd: { nm: 'Crack a cold one', total: 30, pose: 'drink', prop: 'beer', anim: 'coldone', fx: 'bubbles', beer: 14,
+      txt: 'Cracks a beer, downs it in a quarter of a second, and throws the empty can for 4%. Each beer heals 3% and adds a level of buzz, up to three, and a level lasts eight seconds. Per level he runs 7% faster, hits 10% harder and breathes fire further. You are open while he drinks.',
+      proj: { kind: 'can', f: 21, x: 10, y: 24, vx: 4.4, vy: -1.5, grav: 0.14, life: 48, w: 8, h: 8, n: 2, hit: hit(0, 0, 0, 0, 8, 8, 4, 1.5, 0.6, 50) } }
   };
 
   var CAPTAIN_KIT = {
@@ -931,7 +997,7 @@ window.ZBR_FIREBASE = {"apiKey": "AIzaSyCMdFNHkNPSGG3kC2GicK4feoQOb-KZnSs", "dat
     ss: { nm: "King's charge", total: 32, pose: 'punch', swing: [0, 0], anim: 'charge', fx: 'blur', hold: [5, 17, 5.6, 0], nograv: [5, 17], imp: [[18, 1.4, null]], once: true, hits: [hit(5, 7, 14, 17, 26, 14, 2, 0.6, 0.1, 15), hit(9, 11, 14, 17, 26, 14, 2, 0.6, 0.1, 15, { id: 1 }), hit(13, 15, 14, 17, 26, 14, 2, 0.6, 0.1, 15, { id: 2 }), hit(17, 20, 18, 17, 30, 16, 6, 2.2, 2.6, 38, { id: 3 })] },
     sb: { nm: 'Feint', total: 30, pose: 'punch', swing: [0, 0], anim: 'lunge', imp: [[3, -3.6, -1.6], [13, 4.2, null]], inv: [2, 9], hits: [hit(15, 19, 24, 16, 30, 12, 9, 2.1, 2.6, 36)] },
     su: { nm: 'Coronation leap', total: 38, pose: 'spin', anim: 'capetwirl', rise: [5, 24, -3.9], helpless: true, hits: [hit(5, 9, 0, 18, 34, 32, 2, 0.7, 0.1, 86), hit(11, 15, 0, 18, 34, 32, 2, 0.7, 0.1, 86, { id: 1 }), hit(17, 24, 0, 22, 36, 36, 6, 2.3, 2.1, 82, { id: 2 })] },
-    sd: { nm: 'Quick bump', total: 22, pose: 'drink', prop: 'snuff', bump: 11, txt: 'A quick pinch from his little gold box. One bump is a five-second speed boost, a second bump is a bigger one, and a third sets off Golden reign for eight seconds. When Golden reign runs out he gets a three-second comedown, unless he takes another bump. You are open while he does it.' }
+    sd: { nm: 'Quick bump', total: 22, pose: 'drink', prop: 'snuff', bump: 11, txt: 'A quick pinch from his little gold box, and every pinch costs him: 3% for the first, 4% for the second, 6% for the third. One bump is five seconds of speed and harder hits, a second is a bigger dose, and a third sets off Golden reign for eight seconds with a golden blast around him. When Golden reign runs out he crashes for six seconds, and no bump will get him out of it. You are open while he does it.' }
   };
 
   /* Cam & Joe: one fighter, two people. Down special tags the other one in, and each has a whole kit of his own.
@@ -1096,10 +1162,10 @@ window.ZBR_FIREBASE = {"apiKey": "AIzaSyCMdFNHkNPSGG3kC2GicK4feoQOb-KZnSs", "dat
       moves: CAPTAIN_KIT
     },
     {
-      id: 'dk', name: 'DK', blurb: 'Drunken fist. Sways and stumbles through attacks, breathes fire, and hits harder for a while after a chug.',
+      id: 'dk', name: 'DK', blurb: 'Drunken fist. Sways and stumbles through attacks and breathes fire. Down special cracks a beer: every beer makes him faster and hit harder, up to three.',
       skins: ['Party shirt', 'Glam', 'Night out'],
-      w: 16, h: 32, weight: 1.05, run: 1.65, air: 1.4, accel: 0.34, slide: 0.84, jump: 5.0, djump: 4.5, airJumps: 1,
-      grav: 0.23, fall: 3.8, ffall: 5.4, stats: [3, 4, 3], reach: 16, sh: [2, 17], native: true, buzzer: true, tint: ['#fff1c9', '#e8a83a'],
+      w: 16, h: 32, weight: 1.05, run: 1.9, air: 1.6, accel: 0.44, slide: 0.78, jump: 5.2, djump: 4.7, airJumps: 1,
+      grav: 0.23, fall: 3.8, ffall: 5.4, stats: [4, 4, 3], reach: 16, sh: [2, 17], native: true, buzzer: true, tint: ['#fff1c9', '#e8a83a'],
       moves: DK_KIT
     },
     {
@@ -1119,7 +1185,7 @@ window.ZBR_FIREBASE = {"apiKey": "AIzaSyCMdFNHkNPSGG3kC2GicK4feoQOb-KZnSs", "dat
       moves: HONEY_KIT
     },
     {
-      id: 'galahad', name: 'Galahad', blurb: 'Royal rushdown. Sword, cape and crown, with quick light hits that chain. Down special is a quick bump for speed, and three of them set off Golden reign.',
+      id: 'galahad', name: 'Galahad', blurb: 'Royal rushdown. Sword, cape and crown, with quick light hits that chain. Down special is a quick bump: it costs him a little health for speed and power, three of them set off Golden reign, and Golden reign ends in a crash.',
       skins: ['Royal', 'Suit and tie', 'Game 7', 'Cardboard knight'],
       w: 14, h: 34, weight: 0.9, run: 1.95, air: 1.6, accel: 0.48, jump: 5.0, djump: 4.5, airJumps: 1,
       grav: 0.22, fall: 3.8, ffall: 5.4, stats: [5, 2, 2], reach: 20, sh: [2, 18], combo: true, native: true, bumper: true, tint: ['#fff1a8', '#f2c14e'],
@@ -1253,12 +1319,12 @@ window.ZBR_FIREBASE = {"apiKey": "AIzaSyCMdFNHkNPSGG3kC2GicK4feoQOb-KZnSs", "dat
     });
     // Blackout: the beer is finished. Faster, harder, and he throws himself into every swing, but each one costs him.
     DK.clutchForm = 1; DK.clutchName = 'BLACKOUT';
-    DK.clutchTxt = 'Blackout. On his last stock he finishes his beer and goes all in. Attacks come out faster, lunge forward and hit about one and a half times as hard, but every attack costs him 1% and every special 2%. Down + Special becomes a bottle smash.';
+    DK.clutchTxt = 'Blackout. On his last stock he finishes his beer and goes all in, with a full three-beer buzz that never wears off. Attacks come out faster, lunge forward and hit about one and a half times as hard, but every attack costs him 1% and every special 2%. Down + Special becomes a bottle smash.';
     DK.bodies = [DK, variant(DK, { clutch: true, mode: 'Blackout', blackout: true, entry: 'cl', recoil: [1, 2], tune: { dmg: 1.2, g: 1.05, time: 0.88 }, run: DK.run * 1.15, tint: ['#ffd65a', '#ff5a46'] }, function (mv) {
       ['gn', 'gd', 'as', 'au', 'an'].forEach(function (k) { if (!mv[k].imp && !mv[k].hold) mv[k].imp = [[3, 2.0, null]]; });
       mv.ab.imp = [[3, -2.0, null]];
       mv.sd = { nm: 'Last call', total: 42, swing: [150, -40], fx: 'spill', armor: [6, 14], imp: [[8, 2.2, null]], hits: [hit(14, 19, 20, 14, 32, 28, 16, 2.8, 3.8, 45)] };
-      mv.cl = { nm: 'Finish the beer', total: 34, pose: 'drink', fx: 'bubbles' };
+      mv.cl = { nm: 'Finish the beer', total: 34, pose: 'drink', prop: 'beer', fx: 'bubbles' };
     })];
     // Game ball: a bounce pass that comes back off whoever it hits, and a tank swing sends it flying.
     BR.clutchForm = 1; BR.clutchName = 'GAME BALL';
@@ -1353,15 +1419,19 @@ window.ZBR_FIREBASE = {"apiKey": "AIzaSyCMdFNHkNPSGG3kC2GicK4feoQOb-KZnSs", "dat
     GA.stances = 5;
     GA.bodies = [
       { n: 'Steady', txt: 'His normal self.' },
-      { n: 'One bump', txt: 'Five seconds: runs faster and attacks come out a little quicker.', run: 1.15, time: 0.92, lite: '#ffffff', col: '#cfe6ff' },
-      { n: 'Two bumps', txt: 'Five seconds: runs faster again and attacks come out quicker still.', run: 1.25, time: 0.86, lite: '#ffffff', col: '#9fd0ff' },
-      { n: 'Golden reign', txt: 'Eight seconds: crown and cape blaze gold. He runs over a third faster, attacks are a fifth quicker and hit 15% harder, and he gets a second air jump.', run: 1.38, time: 0.8, dmg: 1.15, jumps: 2, glow: ['#fff1a8', '#f2c14e'], lite: '#fff1a8', col: '#f2c14e' },
-      { n: 'Comedown', txt: 'Three seconds after Golden reign: slower on his feet, slower attacks and softer hits. Another bump snaps him out of it.', run: 0.8, time: 1.15, dmg: 0.9, lite: '#cfe0f2', col: '#6f8fb3' }
+      { n: 'One bump', txt: 'Five seconds, for 3% of his own health: runs a fifth faster, attacks come out a tenth quicker and hit 8% harder.', run: 1.2, time: 0.9, dmg: 1.08, lite: '#ffffff', col: '#cfe6ff' },
+      { n: 'Two bumps', txt: 'Five seconds, for 4% more: runs a third faster, attacks come out quicker still and hit 15% harder.', run: 1.32, time: 0.84, dmg: 1.15, lite: '#ffffff', col: '#9fd0ff' },
+      { n: 'Golden reign', txt: 'Eight seconds, for 6% more: crown and cape blaze gold and a golden blast knocks back anyone next to him for 8%. He runs half again as fast, attacks are a quarter quicker, hit 30% harder and launch further, and he gets a second air jump.', run: 1.5, time: 0.76, dmg: 1.3, g: 1.12, jumps: 2, glow: ['#fff1a8', '#f2c14e'] },
+      { n: 'Comedown', txt: 'Six seconds after Golden reign, and no bump gets him out of it: a third slower on his feet, attacks over a quarter slower, hits a quarter softer, and he is launched further.', run: 0.66, time: 1.28, dmg: 0.75, wt: 0.85, lite: '#cfe0f2', col: '#6f8fb3' }
     ].map(function (b, i) {
-      var o = { stance: b.n, stateTxt: b.txt, lvl: i, run: GA.run * (b.run || 1), accel: GA.accel * (b.run || 1), air: GA.air * Math.min(1.25, b.run || 1), tune: { time: b.time || 1, dmg: b.dmg || 1 }, tint: [b.lite || '#fff1a8', b.col || '#f2c14e'] };
+      var o = { stance: b.n, stateTxt: b.txt, lvl: i, run: GA.run * (b.run || 1), accel: GA.accel * (b.run || 1), air: GA.air * Math.min(1.25, b.run || 1), tune: { time: b.time || 1, dmg: b.dmg || 1, g: b.g || 1 }, weight: GA.weight * (b.wt || 1), tint: [b.lite || '#fff1a8', b.col || '#f2c14e'] };
       if (b.jumps) o.airJumps = b.jumps;
       if (b.glow) o.glow = b.glow;
-      return variant(GA, o);
+      return variant(GA, o, function (mv) {
+        // The golden blast comes from the bump that sets Golden reign off, and only from that one.
+        if (i === 3) mv.sd.proj = { kind: 'reign', fresh: true, f: 12, x: 0, y: 16, vx: 0, life: 7, pierce: true, w: 72, h: 46, n: 1, hit: hit(0, 0, 0, 0, 72, 46, 6, 2.6, 2.4, 55) };
+        if (i === 4) mv.sd = { nm: 'Empty box', total: 22, pose: 'drink', prop: 'snuff', txt: 'He goes for the gold box and his hands are shaking too much. Nothing happens until the comedown is over.' };
+      });
     });
     // Blue Steel: Galahad's look. Projectiles he is facing stop dead, and Down + Special is the look itself.
     GA.clutchForm = 5; GA.clutchName = 'BLUE STEEL';
@@ -1372,8 +1442,30 @@ window.ZBR_FIREBASE = {"apiKey": "AIzaSyCMdFNHkNPSGG3kC2GicK4feoQOb-KZnSs", "dat
     }));
     // Baddies Unite: Cam and Joe fight side by side. The one in front leads, the other copies him a step behind.
     CJ.clutchForm = 2; CJ.clutchKeep = true; CJ.clutchName = 'BADDIES UNITE';
-    CJ.clutchTxt = 'Baddies Unite. On their last stock both of them come out and fight together. Whoever is in front leads, and the other stays a step behind and throws his own version of every attack at the same time, for a little over half its usual damage. Down + Special swaps who leads.';
-    [0, 1].forEach(function (li) { var d2 = Object.assign({}, CJ.bodies[li], { duo: 1 - li, clutch: true, noSheet: true, mode: 'Baddies Unite' }); delete d2.bodies; CJ.bodies.push(d2); });
+    CJ.clutchTxt = 'Baddies Unite. On their last stock both of them come out and fight together. Whoever is in front leads, and the other stays a step behind and throws his own version of every basic attack at the same time, for a little over half its usual damage. Their specials become team moves. Special is Fastball: the one in front throws the other, who hits on the way out and on the way back. Forward + Special is Baddies roll out: a spin, then the one in front is slung across the stage. Back + Special is Back to back: they hit both sides at once. Up + Special is Alley-oop: the one behind throws the leader high and gets pulled up after him. Down + Special swaps who leads.';
+    var TEAM = function (li) {
+      var front = li ? 'Joe' : 'Cam', back = li ? 'Cam' : 'Joe';
+      return {
+        sn: { nm: 'Fastball', team: true, total: 34, pose: 'cast', prop: 'none', anim: 'tmthrow',
+          txt: front + ' picks ' + back + ' up and throws him. ' + back + ' flies out curled in a ball, turns round and comes back, and hits for 7% each way.',
+          proj: { kind: 'buddy', f: 12, x: 12, y: 16, vx: 5.2, life: 52, back: 24, pierce: true, rehit: 26, w: 20, h: 20, n: 1, hit: hit(0, 0, 0, 0, 20, 20, 7, 2.0, 1.9, 40) } },
+        ss: { nm: 'Baddies roll out', team: true, total: 46, pose: 'spin', prop: 'none', anim: 'tmroll', fx: 'dust', armor: [4, 14], hold: [14, 26, 6.0, null], once: true,
+          txt: back + ' grabs ' + front + ' by the arms, swings him round twice and lets go. The spin hits on both sides, then ' + front + ' is slung a long way across the stage for 11% and a big launch. 17% in all.',
+          hits: [hit(4, 6, -4, 16, 44, 26, 3, 0.8, 0.1, 80, { away: true }), hit(9, 11, -4, 16, 44, 26, 3, 0.8, 0.1, 80, { id: 1, away: true }), hit(14, 26, 10, 15, 26, 26, 11, 2.5, 2.9, 38, { id: 2 })] },
+        sb: { nm: 'Back to back', team: true, total: 32, pose: 'punch', prop: 'none', anim: 'tmback', inv: [2, 8],
+          txt: 'They slam back to back and hit out on both sides at once, 10% each way. You cannot be hit for a moment as they turn.',
+          hits: [hit(9, 13, 20, 17, 28, 22, 10, 2.3, 2.7, 40), hit(9, 13, -32, 17, 28, 22, 10, 2.3, 2.7, 140, { id: 1 })] },
+        su: { nm: 'Alley-oop', team: true, total: 44, pose: 'cast', prop: 'none', anim: 'tmoop', imp: [[8, 0.5, -7.8]], helpless: true,
+          txt: back + ' cups his hands and throws ' + front + ' straight up, higher than either gets on his own, and ' + front + ' pulls him up after. 3% on the throw and 8% on the way up.',
+          hits: [hit(3, 7, -12, 26, 22, 30, 3, 1.6, 0.4, 88), hit(8, 15, 4, 28, 24, 34, 8, 2.0, 1.5, 84, { id: 1 })] }
+      };
+    };
+    [0, 1].forEach(function (li) {
+      var d2 = Object.assign({}, CJ.bodies[li], { duo: 1 - li, clutch: true, noSheet: true, mode: 'Baddies Unite' }), tm = TEAM(li), tk;
+      delete d2.bodies; d2.moves = Object.assign({}, d2.moves);
+      for (tk in tm) d2.moves[tk] = tm[tk];
+      CJ.bodies.push(d2);
+    });
     // Hunny Bunny's six weapons, by die face. Each stretches or shrinks his basic attacks and swaps in two specials.
     var HB = RO.CHARS[5];
     function reachMoves(mv, r, hgt) {
@@ -1427,7 +1519,7 @@ window.ZBR_FIREBASE = {"apiKey": "AIzaSyCMdFNHkNPSGG3kC2GicK4feoQOb-KZnSs", "dat
   RO.SPIRIT_TIME = 600;
   RO.CLUTCH_GAIN = 2.5;
   /* Clutch factor: a fighter on their last stock gets a power-up of their own. */
-  RO.clutch = function (v) { return !!v.cl || (v.stocks === 1 && !v.out); };
+  RO.clutch = function (v) { return !!v.cl || (v.stocks === 1 && !v.out && !v.noCl); };   // noCl: an infinite-mode opponent, who has one stock from the start
   function enterClutch(F, Wd) {
     var C = RO.CHARS[F.char];
     if (C.clutchForm != null) { F.form = C.clutchKeep ? C.clutchForm + (F.form % 2) : C.clutchForm; F.rush = 0; F.jumps = spec(F).airJumps; }
@@ -1514,6 +1606,13 @@ window.ZBR_FIREBASE = {"apiKey": "AIzaSyCMdFNHkNPSGG3kC2GicK4feoQOb-KZnSs", "dat
     return i < 0 ? null : C0.bodies[u.ex[i]].trait;
   }
   RO.unpack = unpack; RO.extraOf = extraOf;
+  /* DK's buzz: a beer is one level, eight seconds a level, three at most. Another browser's DK only sends his meter, so his level is read from that. */
+  var BUZZ = 480;
+  function buzzLvl(A) {
+    if (!(A.buzz > 0)) return 0;
+    return A.local ? Math.min(3, Math.ceil(A.buzz / BUZZ)) : Math.max(1, Math.min(3, Math.ceil(((A.meterShow | 0) - 0.5) / 33.34)));
+  }
+  RO.buzzLvl = buzzLvl;
   function atkMul(A, C, key) {
     if (!C.trait) return 1;
     var st = tstate(A), sp = key.charAt(0) === 's', m = 1, ex = extraOf(A), T = function (x) { return C.trait === x || ex === x; };
@@ -1528,7 +1627,7 @@ window.ZBR_FIREBASE = {"apiKey": "AIzaSyCMdFNHkNPSGG3kC2GicK4feoQOb-KZnSs", "dat
     var C = RO.CHARS[F.char];
     if (C.id === 'captain') { var ts = tstate(F); return ts.gems + ts.stacks * 10 + ts.flag * 50; }
     if (C.gauge) return Math.round(F.spirit > 0 ? F.spirit / RO.SPIRIT_TIME * 100 : F.meter);
-    if (C.buzzer) return Math.min(100, Math.round(F.buzz / 6.6));
+    if (C.buzzer) return Math.min(100, Math.round(F.buzz / (BUZZ * 3 / 100)));
     return 0;
   };
 
@@ -1540,8 +1639,8 @@ window.ZBR_FIREBASE = {"apiKey": "AIzaSyCMdFNHkNPSGG3kC2GicK4feoQOb-KZnSs", "dat
     for (k in mv) {
       M = mv[k];
       (M.hits || []).forEach(th);
-      (M.projs || (M.proj ? [M.proj] : [])).forEach(function (pd) { pd.hit.dmg = Math.max(1, Math.round(pd.hit.dmg * (t.dmg || 1))); pd.hit.g *= (t.g || 1); pd.f = fr(pd.f); });
-      if (T !== 1 && !M.swap && !M.roll && !M.stance && !M.dice && !M.heal && !M.bump) {
+      (M.projs || (M.proj ? [M.proj] : [])).forEach(function (pd) { pd.hit.dmg = Math.max(1, Math.round(pd.hit.dmg * (t.dmg || 1))); pd.hit.g *= (t.g || 1); if (!pd.fresh) pd.f = fr(pd.f); });
+      if (T !== 1 && !M.swap && !M.roll && !M.stance && !M.dice && !M.heal && !M.bump && !M.beer) {
         M.total = fr(M.total);
         ['armor', 'inv', 'nograv'].forEach(function (q) { if (M[q]) M[q] = [fr(M[q][0]), fr(M[q][1])]; });
         if (M.hold) M.hold = [fr(M.hold[0]), fr(M.hold[1]), M.hold[2], M.hold[3]];
@@ -1568,7 +1667,7 @@ window.ZBR_FIREBASE = {"apiKey": "AIzaSyCMdFNHkNPSGG3kC2GicK4feoQOb-KZnSs", "dat
     honey:   { kb: 0.96, weight: 0.975, time: 1.01 },
     piggy:   { kb: 1.0, weight: 1.0 },
     justin:  { kb: 1.04, weight: 1.03, time: 0.99 },
-    dk:      { kb: 1.085, weight: 1.075, time: 0.975 },
+    dk:      { kb: 0.94, weight: 0.93 },      // after his rework (quicker kit, beers) he needed no help; set a little above the middle
     brock:   { kb: 1.07, weight: 1.05, time: 0.985 },
     galahad: { kb: 1.13, weight: 1.11, time: 0.96 },
     joey:    { kb: 1.11, weight: 1.10, time: 0.96 },
@@ -1817,14 +1916,14 @@ window.ZBR_FIREBASE = {"apiKey": "AIzaSyCMdFNHkNPSGG3kC2GicK4feoQOb-KZnSs", "dat
     if (F.spirit > 0) F.spirit--;
     if (F.buzz > 0) F.buzz--;
     if (F.rush > 0 && --F.rush === 0 && RO.CHARS[F.char].bumper) {   // the boost runs out; Golden reign ends in a comedown
-      F.form = F.form === 3 ? 4 : 0; if (F.form === 4) F.rush = 180;
+      F.form = F.form === 3 ? 4 : 0; if (F.form === 4) F.rush = 360;
       C = spec(F); F.jumps = Math.min(F.jumps, C.airJumps);
       ev.push({ t: 'stance', x: F.x, y: F.y - 14, slot: F.slot, form: F.form, col: C.tint[1] });
     }
-    if (C.blackout) F.buzz = 660;
+    if (C.blackout) F.buzz = BUZZ * 3;
     if (F.stunT > 0) F.stunT--;
     if (F.spell > 0) F.spell--;
-    var fex = C.trait ? extraOf(F) : null; F.spd = fex === 'pirate' ? 1.2 : 1;
+    var fex = C.trait ? extraOf(F) : null; F.spd = fex === 'pirate' ? 1.2 : C.buzzer && F.buzz > 0 ? 1 + 0.07 * buzzLvl(F) : 1;
     if (C.trait === 'mech' || fex === 'mech') { if (!F.shield && ++F.shieldT >= 480) { F.shield = true; ev.push({ t: 'pip', x: F.x, y: F.y - C.h - 6, col: '#f2cf1e' }); } } else if (F.shield || F.shieldT) { F.shield = false; F.shieldT = 0; }
     if (C.trait !== 'elem' && fex !== 'elem' && F.stacks) F.stacks = 0;
     if (C.gaze && !(F.hitstun > 0)) {                               // Blue Steel: any projectile he is looking at stops dead
@@ -1943,7 +2042,7 @@ window.ZBR_FIREBASE = {"apiKey": "AIzaSyCMdFNHkNPSGG3kC2GicK4feoQOb-KZnSs", "dat
       }
       var holding = M.hold && f >= M.hold[0] && f <= M.hold[1];
       if (holding) { F.vx = M.hold[2] * F.face; if (M.hold[3] != null) F.vy = M.hold[3]; }
-      if (M.projs) for (i = 0; i < M.projs.length; i++) if (M.projs[i].f === f) spawnProj(F, M.projs[i], Wd, F.act);
+      if (M.projs) for (i = 0; i < M.projs.length; i++) if (M.projs[i].f === f && !(M.projs[i].fresh && !(F.rush > 470))) spawnProj(F, M.projs[i], Wd, F.act);
       if (M.rise && f >= M.rise[0] && f <= M.rise[1]) { F.vy = M.rise[2]; F.grounded = false; }
       if (M.charge && f >= M.charge[0] && f <= M.charge[1]) {      // hold Special to keep charging
         if (f === M.charge[0]) ev.push({ t: 'charge' });
@@ -1956,8 +2055,9 @@ window.ZBR_FIREBASE = {"apiKey": "AIzaSyCMdFNHkNPSGG3kC2GicK4feoQOb-KZnSs", "dat
         F.form = C.duo != null ? (F.form === 2 ? 3 : 2) : (F.form ? 0 : 1); C = spec(F); F.jumps = Math.min(F.jumps, C.airJumps);
         ev.push({ t: 'stance', x: F.x, y: F.y - 14, slot: F.slot, form: F.form, col: C.tint[1] });
       }
-      if (M.bump && f === M.bump && C.lvl !== 3) {               // a quick bump: one, two, then Golden reign
-        F.form = C.lvl === 4 ? 1 : Math.min(3, F.form + 1); C = spec(F);
+      if (M.bump && f === M.bump && C.lvl !== 3 && C.lvl !== 4) {   // a quick bump: one, two, then Golden reign, and each one costs him
+        F.form = Math.min(3, F.form + 1); C = spec(F);
+        F.dmg = Math.min(999, F.dmg + [0, 3, 4, 6][F.form]); ev.push({ t: 'recoil', x: F.x, y: F.y - 14, slot: F.slot });
         F.rush = F.form === 3 ? 480 : 300; F.jumps = Math.max(F.jumps, C.airJumps > 1 && !F.grounded ? 1 : F.jumps);
         ev.push({ t: 'stance', x: F.x, y: F.y - 14, slot: F.slot, form: F.form, col: C.tint[1] });
       }
@@ -1974,6 +2074,10 @@ window.ZBR_FIREBASE = {"apiKey": "AIzaSyCMdFNHkNPSGG3kC2GicK4feoQOb-KZnSs", "dat
         ev.push({ t: 'stance', x: F.x, y: F.y - 14, slot: F.slot, form: F.form, col: C.tint[1] });
       }
       if (M.buff && f === M.buff[0]) { F.buzz = M.buff[1]; ev.push({ t: 'buzz', x: F.x, y: F.y - 20, slot: F.slot }); }
+      if (M.beer && f === M.beer) {                              // a beer down: one more level of buzz and a little health back
+        F.buzz = Math.min(BUZZ * 3, F.buzz + BUZZ); ev.push({ t: 'buzz', x: F.x, y: F.y - 20, slot: F.slot });
+        if (F.dmg > 0) { var bh2 = Math.min(F.dmg, 3); F.dmg -= bh2; ev.push({ t: 'heal', x: F.x, y: F.y - C.h, slot: F.slot, n: bh2 }); }
+      }
       if (M.swap && f === M.swap) {
         F.form = (F.form + 1) % (RO.CHARS[F.char].summons || RO.CHARS[F.char].forms.length); C = spec(F);
         F.jumps = Math.min(F.jumps, C.airJumps);
@@ -2134,6 +2238,7 @@ window.ZBR_FIREBASE = {"apiKey": "AIzaSyCMdFNHkNPSGG3kC2GicK4feoQOb-KZnSs", "dat
     n = Math.min(A.dmg, Math.max(1, Math.round(dmg * lb))); A.dmg -= n;
     Wd.ev.push({ t: 'heal', x: A.x, y: A.y - spec(A).h, slot: A.slot, n: n });
   }
+  function buddyOut(A, ps) { for (var q = 0; q < ps.length; q++) if (ps[q].kind === 'buddy' && ps[q].owner === A.key && !ps[q].dead) return true; return false; }
   function resolveHits(Wd) {
     var all = Wd.locals.concat(Wd.remotes), ps = Wd.projs.concat(Wd.rprojs);
     var i, j, k, V, A, C, hb, M, h, tag, ds, hs, P;
@@ -2147,7 +2252,7 @@ window.ZBR_FIREBASE = {"apiKey": "AIzaSyCMdFNHkNPSGG3kC2GicK4feoQOb-KZnSs", "dat
         A = all[j];
         if (A === V || !A.act || A.out || A.dead > 0) continue;
         var DC = spec(A);
-        if (DC.duo != null) {                                       // Baddies Unite: the partner throws his own version of the same move, a step behind
+        if (DC.duo != null && !DC.moves[A.act].team && !buddyOut(A, ps)) {   // Baddies Unite: the partner throws his own version of the same move, a step behind
           var PM = RO.CHARS[A.char].bodies[DC.duo].moves[A.act], px = A.x - A.face * 15;
           if (PM && PM.hits) for (k = 0; k < PM.hits.length; k++) {
             h = PM.hits[k]; tag = A.key + ':' + A.seq + ':p' + h.id;
@@ -2164,12 +2269,13 @@ window.ZBR_FIREBASE = {"apiKey": "AIzaSyCMdFNHkNPSGG3kC2GicK4feoQOb-KZnSs", "dat
           if (A.af < h.f0 || A.af > h.f1) continue;
           tag = A.key + ':' + A.seq + ':' + h.id;
           if (V.hitBy[tag]) continue;
-          var sp = A.spirit > 0 ? 1.45 : 1, bw = h.w * sp, bh = h.h * sp;   // a spirit hits bigger and harder
-          if (!overlap(hb, A.x + A.face * h.x - bw / 2, A.y - h.y - bh / 2, bw, bh)) continue;
+          var sp = A.spirit > 0 ? 1.45 : 1, bw = h.w * sp, bh = h.h * sp, fx0 = 0;   // a spirit hits bigger and harder
+          if (M.fuel && A.buzz > 0) { fx0 = h.w * 0.17 * buzzLvl(A); bw += fx0; fx0 /= 2; }   // the flame reaches further on beer
+          if (!overlap(hb, A.x + A.face * (h.x + fx0) - bw / 2, A.y - h.y - bh / 2, bw, bh)) continue;
           V.hitBy[tag] = Wd.frame;
           ds = h.away && V.x !== A.x ? (V.x > A.x ? 1 : -1) : A.face;
           if (sp > 1) h = { dmg: Math.round(h.dmg * 1.6), b: h.b * 1.15, g: h.g * 1.45, ang: h.ang, id: h.id };
-          else if (A.buzz > 0) h = { dmg: Math.round(h.dmg * 1.25), b: h.b, g: h.g * 1.12, ang: h.ang, id: h.id };   // liquid courage
+          else if (A.buzz > 0) { var bz = buzzLvl(A); h = { dmg: Math.round(h.dmg * (1 + 0.1 * bz)), b: h.b, g: h.g * (1 + 0.05 * bz), ang: h.ang, id: h.id }; }   // liquid courage, by the beer
           var am = atkMul(A, spec(A), A.act); if (am !== 1) h = { dmg: Math.max(1, Math.round(h.dmg * am)), b: h.b, g: h.g * (1 + (am - 1) * 0.6), ang: h.ang, id: h.id };
           hs = applyHit(V, h, ds, Wd);
           if (M.hits[k].stun && !V.act && !(V.stunT > 0)) { V.hitstun = M.hits[k].stun; V.launch = null; V.vx = 0; V.stunT = 300; Wd.ev.push({ t: 'stun', x: V.x, y: V.y - spec(V).h - 6 }); }
@@ -2207,6 +2313,7 @@ window.ZBR_FIREBASE = {"apiKey": "AIzaSyCMdFNHkNPSGG3kC2GicK4feoQOb-KZnSs", "dat
   }
 
   /* A simple CPU: recover when off the rock, close distance, pick a move that fits the angle. */
+  function sdGood(F) { var C = spec(F), M = C.moves.sd; return !!M && F.grounded && ((M.beer && F.buzz < BUZZ * 2.2) || (M.bump && C.lvl < 3 && F.dmg < 70)); }
   function cpuInput(F, T, Wd, mem) {
     if (F.ledge) { var li = { l: 0, r: 0, u: 0, d: 0, atk: 0, spc: 0, jump: 0, dodge: 0, sh: 0 }; if ((F.ledgeT | 0) > 12) li.u = 1; return li; }   // on the ledge: climb back up
     var inp = { l: 0, r: 0, u: 0, d: 0, jump: 0, atk: 0, spc: 0, dodge: 0 };
@@ -2257,6 +2364,8 @@ window.ZBR_FIREBASE = {"apiKey": "AIzaSyCMdFNHkNPSGG3kC2GicK4feoQOb-KZnSs", "dat
         F.face = dx > 0 ? 1 : -1; inp.l = 0; inp.r = 0; inp.spc = 1; mem.cool = 38 + Math.floor(R() * 16);
         if (adx < 92 && F.grounded && R() < 0.3) inp.d = 1;         // a puddle in their path
         else if (adx < 105 && dy > -20) { inp.l = dx < 0 ? 1 : 0; inp.r = dx >= 0 ? 1 : 0; }   // the stir bar, straight out
+      } else if (adx > 56 && sdGood(F) && R() < 0.045) {
+        inp.l = 0; inp.r = 0; inp.d = 1; inp.spc = 1; mem.cool = 34;   // room to breathe: a beer, or a bump
       } else if (adx > 110 && R() < 0.012) {
         inp.l = 0; inp.r = 0; inp.d = 1; inp.spc = 1; mem.cool = 60;   // swap summon, or charge the meter
       } else if (adx > 80 && ady < 14 && R() < 0.03) {
@@ -3327,6 +3436,9 @@ window.ZBR_FIREBASE = {"apiKey": "AIzaSyCMdFNHkNPSGG3kC2GicK4feoQOb-KZnSs", "dat
       line(c, x + cx * 3, y + sy * 3, x + cx * 15, y + sy * 15, 2, '#fbe27a');
       line(c, x + cx * 7 - sy * 2 - 1, y + sy * 7 + cx * 2 - 1, x + cx * 7 + sy * 3, y + sy * 7 - cx * 3, 2, '#c99a12'); line(c, x + cx * 12 - sy * 2 - 1, y + sy * 12 + cx * 2 - 1, x + cx * 12 + sy * 3, y + sy * 12 - cx * 3, 2, '#c99a12');
       fr(c, x + cx * 18, y + sy * 18, 4, 4, '#aab1bd'); fr(c, x + cx * 20, y + sy * 20, 2, 2, '#6b7480');
+    } else if (kind === 'beer') {                               // a gold can with a white band, held upright
+      bx = Math.round(x + cx * 3) - 2; by = Math.round(y + sy * 3) - 4;
+      fr(c, bx - 1, by - 1, 7, 10, '#1d1820'); fr(c, bx, by, 5, 8, '#e8a83a'); fr(c, bx, by, 5, 1, '#d9dde6'); fr(c, bx, by + 3, 5, 2, '#fff6d8'); fr(c, bx + 3, by + 1, 1, 6, '#c98a1e'); fr(c, bx, by + 7, 5, 1, '#b8791a');
     } else if (kind === 'snuff') {
       fr(c, x, y - 1, 4, 3, '#c99a2a'); fr(c, x, y - 1, 4, 1, '#fff1a8');
     } else if (kind === 'sword') {
@@ -3584,6 +3696,17 @@ window.ZBR_FIREBASE = {"apiKey": "AIzaSyCMdFNHkNPSGG3kC2GicK4feoQOb-KZnSs", "dat
       p.by = 1; p.l1 = [4, 0]; p.l2 = [-4, 0];
     },
     straight: function (p, h) { p.aa = h.pre ? 170 : 0; p.wa = p.aa; p.ext = h.pre ? 0.5 : 1.35; p.ba = 72; p.bext = 0.65; p.tx = h.pre ? -2 : 3; p.lean = h.pre ? -2 : 3; p.l1 = [5, 0]; p.l2 = [-4, 0]; p.by = h.on ? 1 : 0; },
+    // DK: down the beer, crush the can, throw it.
+    coldone: function (p, h) { if (h.af >= 17) { p.prop = 'none'; p.aa = h.af < 21 ? 130 : 5; p.wa = p.aa; p.ext = h.af < 21 ? 0.8 : 1.3; p.lean = h.af < 21 ? -2 : 3; p.hd = 0; p.ba = 200; } else if (h.af < 4) { p.aa = 20; p.wa = 90; p.hd = 0; } },
+    // Cam & Joe, Baddies Unite: what the one in front does in each team special. The one behind is posed in teamPose.
+    tmthrow: function (p, h) { if (h.af < 12) { p.aa = 88; p.wa = 88; p.ba = 92; p.ext = 1.1; p.bext = 1.1; p.by = h.af < 5 ? 2 : 0; p.lean = -1; } else { p.aa = -10; p.wa = -10; p.ext = 1.3; p.ba = 200; p.lean = 4; p.tx = 2; } },
+    tmroll: function (p, h) {
+      p.rot = 1; p.aa = 90; p.wa = 90; p.ext = 1.25; p.ba = 90; p.bext = 1.25; p.lean = 0; p.hd = 0; p.flip = false; p.l1 = [0, 0]; p.l2 = [0, 1];
+      if (h.af < 14) { var th = h.af / 14 * 12.566; p.dx = Math.round(-13 + Math.cos(th) * 15); p.dy = 6 + Math.round(Math.sin(th) * 3); p.flip = Math.cos(th) > 0; }
+      else if (h.af > 30) { p.rot = 0; p.aa = -40; p.wa = 40; p.ba = -120; p.by = 2; }
+    },
+    tmback: function (p, h) { p.aa = 0; p.wa = 0; p.ext = h.on ? 1.4 : 0.7; p.ba = 80; p.bext = 0.6; p.lean = h.on ? 1 : -2; p.tx = h.on ? 1 : -1; p.l1 = [4, 0]; p.l2 = [-2, 0]; },
+    tmoop: function (p, h) { if (h.af < 8) { p.by = 3; p.aa = -60; p.wa = -60; p.ba = -110; p.dy = 4; p.l1 = [2, 2]; p.l2 = [-2, 2]; } else { p.aa = 85; p.wa = 85; p.ext = 1.2; p.ba = -95; p.bext = 1.3; p.l1 = [1, 3]; p.l2 = [-1, 1]; p.lean = 0; } },
     upper: function (p, h) { p.by = h.pre ? 3 : 0; p.aa = h.pre ? -70 : 80; p.wa = p.aa; p.ext = h.pre ? 0.6 : 1.1; p.ba = 72; p.bext = 0.65; p.tx = 1; p.dy = h.on ? 1 : 0; },
     bodyshot: function (p, h) { p.by = 3; p.aa = -20; p.wa = -20; p.ext = h.pre ? 0.6 : 1.1; p.tx = 2; p.lean = 3; p.ba = 72; p.bext = 0.65; },
     spinfists: function (p, h) { p.aa = 0; p.wa = 0; p.ba = 180; p.ext = 1.2; p.bext = 1.2; },
@@ -3672,7 +3795,7 @@ window.ZBR_FIREBASE = {"apiKey": "AIzaSyCMdFNHkNPSGG3kC2GicK4feoQOb-KZnSs", "dat
       }
       else if (k === 'bump') { p.lean = on ? -3 : 0; p.aa = 30; p.wa = 30; p.ba = 10; }
       else if (k === 'sit') { p.by = 3; p.kick = 0; p.kick2 = 0; p.aa = 60; p.wa = 60; p.ba = 120; }
-      else if (k === 'lean') { p.lean = v.af < 17 ? -4 : 2; p.hd = v.af < 17 ? 1 : 0; }
+      else if (k === 'lean') { p.lean = v.af < M._fa - 1 ? -4 : 2; p.hd = v.af < M._fa - 1 ? 1 : 0; }
       else if (k === 'ball') { if (v.af >= 6 && v.af < 50) { p.by = 4; p.hd = 4; p.lean = 2; p.aa = -50; p.wa = -50; p.ba = -130; p.l1 = [2, 5]; p.l2 = [-1, 5]; p.rot = Math.floor(v.anim / 2) % 4; p.expr = 'attack'; } else { p.by = 2; p.aa = -40; p.ba = -140; } }
       else if (k === 'drink') { p.aa = 78; p.wa = 205; p.lean = -1; p.hd = -1; }
       if (M.rot != null && !v.grounded) p.rot = M.rot;
@@ -3694,6 +3817,7 @@ window.ZBR_FIREBASE = {"apiKey": "AIzaSyCMdFNHkNPSGG3kC2GicK4feoQOb-KZnSs", "dat
     if (v.ledge) { p.rot = 0; p.dy = 0; p.by = 0; p.lean = 0; p.idle = false; p.aa = 38; p.wa = 38; p.ba = 52; p.ext = 1.3; p.bext = 1.3; p.l1 = [0, 0]; p.l2 = [1, 1]; p.kick = null; p.kick2 = null; }   // hanging from the ledge by both hands
     if (C.guard && !M && !(v.hitstun > 0)) { p.aa = 62; p.wa = 62; p.ba = 80; p.ext = 0.75; p.bext = 0.75; p.lean += 1; p.idle = false; }   // Joe keeps his fists up
     if (C.lvl === 4 && !M && !(v.hitstun > 0)) { p.hd = (p.hd || 0) + 2; p.lean += 2; p.by = Math.max(p.by | 0, 1); p.expr = 'hurt'; }   // the comedown: slumped
+    if (v._pose) v._pose(p);
     return p;
   }
 
@@ -3846,15 +3970,50 @@ window.ZBR_FIREBASE = {"apiKey": "AIzaSyCMdFNHkNPSGG3kC2GicK4feoQOb-KZnSs", "dat
     if (v.stocks == null || v.still) return C.big || 1;
     var g = GROW[v.slot] || 1; g = C.big ? Math.min(C.big, g + 0.0125) : Math.max(1, g - 0.05); GROW[v.slot] = g; return g;
   }
-  var PHIST = {}, GAZE = [];
+  var PHIST = {}, GAZE = [], PPOS = {}, AWAY = {};
+  /* Baddies Unite team specials: where the one behind stands and what he does while the one in front does his half. */
+  function teamPose(fv, v, TM, PP) {
+    var d = v.face, af = v.af, C = RO.spec(v);
+    fv.act = null; fv.af = 0; fv.hitstun = 0; fv.vx = 0; fv.grounded = true; fv.face = d;
+    if (TM === 'sn') {                                              // held overhead, about to be thrown
+      fv.x = v.x + d * 2; fv.y = v.y - C.h + 9 - (af < 5 ? 0 : 4);
+      fv._pose = function (p) { p.rot = 1; p.by = 2; p.hd = 2; p.aa = -40; p.wa = -40; p.ba = -120; p.l1 = [1, 4]; p.l2 = [-1, 4]; p.lean = 0; p.idle = false; p.expr = 'attack'; };
+    } else if (TM === 'ss') {                                       // planted, swinging the other round, then letting go
+      if (af < 14 || !PP) { fv.x = v.x - d * 13; fv.y = v.y; } else { fv.x = PP.x; fv.y = PP.y; }
+      fv._pose = af < 14
+        ? function (p) { var q = Math.cos(af / 14 * 12.566) > 0; p.flip = !q; p.aa = 0; p.wa = 0; p.ba = 10; p.ext = 1.3; p.bext = 1.3; p.by = 1; p.lean = -2; p.l1 = [4, 0]; p.l2 = [-4, 0]; p.idle = false; p.expr = 'attack'; }
+        : function (p) { p.aa = 15; p.wa = 15; p.ba = 25; p.ext = 1.3; p.bext = 1.2; p.lean = 4; p.tx = 2; p.l1 = [4, 0]; p.l2 = [-5, 0]; p.idle = false; p.expr = 'attack'; };
+    } else if (TM === 'sb') {                                       // back to back, facing the other way
+      fv.x = v.x - d * 9; fv.y = v.y; fv.face = -d;
+      var M = C.moves.sb, on = af >= M._fa && af <= M._fb + 2;
+      fv._pose = function (p) { p.aa = 0; p.wa = 0; p.ext = on ? 1.4 : 0.7; p.ba = 80; p.bext = 0.6; p.lean = on ? 1 : -2; p.tx = on ? 1 : -1; p.l1 = [4, 0]; p.l2 = [-2, 0]; p.idle = false; p.expr = 'attack'; };
+    } else {                                                        // Alley-oop: hands cupped, the throw, then hauled up by one arm
+      if (af < 8) { fv.x = v.x - d * 5; fv.y = v.y; } else { fv.x = v.x - d * 5; fv.y = v.y + Math.min(20, (af - 8) * 4); fv.grounded = false; }
+      fv._pose = af < 6
+        ? function (p) { p.by = 4; p.aa = -35; p.wa = -35; p.ba = -45; p.ext = 0.9; p.bext = 0.9; p.lean = 2; p.l1 = [3, 0]; p.l2 = [-3, 0]; p.idle = false; }
+        : af < 10
+        ? function (p) { p.by = 0; p.aa = 80; p.wa = 80; p.ba = 95; p.ext = 1.3; p.bext = 1.3; p.lean = 0; p.idle = false; p.expr = 'attack'; }
+        : function (p) { p.aa = 88; p.wa = 88; p.ext = 1.35; p.ba = -100; p.l1 = [1, 3]; p.l2 = [-2, 2]; p.lean = 0; p.by = 0; p.idle = false; p.expr = 'attack'; };
+    }
+  }
   function drawFighter(ctx, v, t) {
     var DC0 = v.stocks != null && v.char != null ? RO.spec(v) : null;
     if (DC0 && DC0.duo != null) {                                 // Baddies Unite: the other one, a step behind, doing the same thing his own way
       var PH = PHIST[v.slot] || (PHIST[v.slot] = []); if (!v.still) { PH.push([v.x, v.y, v.face]); if (PH.length > 8) PH.shift(); }
-      var p0 = v.still || !PH.length ? [v.x, v.y, v.face] : PH[0], fv = {}, k0;
+      var p0 = v.still || !PH.length ? [v.x, v.y, v.face] : PH[0], fv = {}, k0, TM = v.act && DC0.moves[v.act] && DC0.moves[v.act].team ? v.act : null;
       for (k0 in v) fv[k0] = v[k0];
       fv.form = DC0.duo; fv.x = p0[0] - p0[2] * 13; fv.y = p0[1]; fv.face = v.act ? v.face : p0[2]; fv.stocks = null; fv.spirit = 0; fv.still = true; fv._acc = v.seq;
-      drawFighter(ctx, fv, t);
+      if (!v.still) {                                               // he runs to catch up after a team move instead of popping back into place
+        var PP = PPOS[v.slot];
+        if (TM) teamPose(fv, v, TM, PP);
+        else if (PP && Math.abs(PP.x - fv.x) < 220 && Math.abs(PP.y - fv.y) < 220 && (Math.abs(PP.x - fv.x) > 4 || Math.abs(PP.y - fv.y) > 4)) {
+          var cdx = fv.x - PP.x, cdy = fv.y - PP.y, far = Math.abs(cdx) > 10;
+          fv.x = PP.x + Math.max(-7, Math.min(7, cdx)); fv.y = PP.y + Math.max(-9, Math.min(9, cdy));
+          if (far && !v.act) { fv.face = cdx > 0 ? 1 : -1; fv.vx = fv.face * 3; fv.grounded = v.grounded; }
+        }
+        PPOS[v.slot] = { x: fv.x, y: fv.y };
+      }
+      if (!AWAY[v.slot] && !(TM === 'sn' && v.af >= 12)) drawFighter(ctx, fv, t);
     }
     if (v.spirit > 0) drawSpirit(ctx, v, t);
     var p = poseOf(v), C = RO.spec(v), M = v.act && C.moves[v.act], R = rigOf(v);
@@ -3904,7 +4063,11 @@ window.ZBR_FIREBASE = {"apiKey": "AIzaSyCMdFNHkNPSGG3kC2GicK4feoQOb-KZnSs", "dat
       else if (C.lvl === 4 && t % 10 === 0) parts.push({ x: v.x + (Math.random() < 0.5 ? -6 : 6), y: v.y - C.h + 6, vx: 0, vy: 0.5, life: 14, col: '#8fc7ee', g: 0.03, s: 1 });
     }
     if (v.psn > 0 && t % 7 === 0) parts.push({ x: v.x + (Math.random() - 0.5) * 12, y: v.y - C.h + 4, vx: 0, vy: -0.35, life: 18, col: '#a04cf0', g: -0.003, s: 2 });
-    if (v.buzz > 0 && t % 9 === 0) parts.push({ x: v.x + (Math.random() - 0.5) * 12, y: v.y - C.h + 2, vx: 0, vy: -0.3, life: 22, col: Math.random() < 0.5 ? '#f2c14e' : '#fff6d8', g: -0.004, s: 1 });
+    if (C.buzzer && !C.blackout && v.buzz > 0 && v.stocks != null) {                     // one little can over his head for each beer still in him
+      var bl = RO.buzzLvl(v), bi, bx0 = x - bl * 3;
+      for (bi = 0; bi < bl; bi++) { fr(ctx, bx0 + bi * 6, y - C.h - 13, 5, 8, OUT); fr(ctx, bx0 + bi * 6 + 1, y - C.h - 12, 3, 6, '#e8a83a'); fr(ctx, bx0 + bi * 6 + 1, y - C.h - 12, 3, 1, '#d9dde6'); fr(ctx, bx0 + bi * 6 + 1, y - C.h - 10, 3, 2, '#fff6d8'); }
+    }
+    if (v.buzz > 0 && t % (C.buzzer ? 12 - RO.buzzLvl(v) * 3 : 9) === 0) parts.push({ x: v.x + (Math.random() - 0.5) * 12, y: v.y - C.h + 2, vx: 0, vy: -0.3, life: 22, col: Math.random() < 0.5 ? '#f2c14e' : '#fff6d8', g: -0.004, s: 1 });
   }
 
   /* Things a move shows beyond the fighter. layer 0 is drawn behind the fighters, layer 1 in front. */
@@ -4377,13 +4540,13 @@ window.ZBR_FIREBASE = {"apiKey": "AIzaSyCMdFNHkNPSGG3kC2GicK4feoQOb-KZnSs", "dat
     else if (M.fx === 'dust' && v.grounded && v.af > 3 && v.af < M._fb && t % 2 === 0) emit(v.x - d * 6, v.y - 1, 2, ['#efe2bd', '#cdbb93'], 0.8, 14, -0.01, 2);
     else if (M.fx === 'boxseat' && v.af >= 6 && v.af <= 20) { fr(ctx, x - 7, y - 3, 14, 10, OUT); fr(ctx, x - 6, y - 2, 12, 8, '#c9a26a'); fr(ctx, x - 6, y - 2, 12, 2, '#dcb985'); fr(ctx, x - 1, y - 2, 2, 8, '#a8814e'); }
     else if (M.fx === 'flame' && v.af >= M._fa - 2 && v.af <= M._fb + 2) {
-      var reach = Math.min(10, (v.af - M._fa + 3) * 1.1), fade = v.af > M._fb ? 0.5 : 1;
+      var reach = Math.min(10 + (M.fuel ? RO.buzzLvl(v) * 2 : 0), (v.af - M._fa + 3) * (1.1 + (M.fuel ? RO.buzzLvl(v) * 0.22 : 0))), fade = v.af > M._fb ? 0.5 : 1;
       ctx.fillStyle = 'rgba(255,150,50,0.2)'; ctx.fillRect(d > 0 ? x + 10 : x - 10 - reach * 6, y - 2, reach * 6, 3);
       for (i = 0; i < reach; i++) {
-        q = Math.round((3 + i * 1.5) * fade);
+        q = Math.round((3 + Math.min(i, 8) * 1.5) * fade);
         var fx2 = x + d * (14 + i * 6), fy = y - 21 + Math.round(Math.sin(t * 0.8 + i * 1.3) * (1 + i * 0.4));
-        disc(ctx, fx2, fy, q, i > 7 ? '#d8402a' : i > 4 ? '#ff8a2a' : '#ffc14a');
-        if (i < 7) disc(ctx, fx2, fy, Math.max(1, q - 3), i < 3 ? '#ffffff' : '#fff1a8');
+        disc(ctx, fx2, fy, q, i > reach * 0.75 ? '#d8402a' : i > reach * 0.45 ? '#ff8a2a' : '#ffc14a');
+        if (i < reach * 0.7) disc(ctx, fx2, fy, Math.max(1, q - 3), i < reach * 0.3 ? '#ffffff' : '#fff1a8');
       }
       for (i = 0; i < 3; i++) parts.push({ x: v.x + d * (16 + Math.random() * reach * 5), y: v.y - 21 + (Math.random() - 0.5) * 12, vx: d * (1.5 + Math.random() * 2.5), vy: -0.4 - Math.random() * 1.2, life: 14, col: ['#ffc14a', '#ff8a2a', '#d8402a', '#fff1a8'][(Math.random() * 4) | 0], g: -0.03, s: Math.random() < 0.4 ? 3 : 2 });
       if (t % 3 === 0) parts.push({ x: v.x + d * (20 + reach * 6), y: v.y - 26, vx: d * 0.6, vy: -0.6, life: 26, col: '#6f6880', g: -0.01, s: 3 });
@@ -4704,20 +4867,22 @@ window.ZBR_FIREBASE = {"apiKey": "AIzaSyCMdFNHkNPSGG3kC2GicK4feoQOb-KZnSs", "dat
   }
 
   /* --- 3: the ivy patio --- */
-  var PLANK = [ [[0, 0, 42, 13], [14, 13, 14, 39]],                                                               // four block letters cut from old planks, each 42 wide: T, A, P, S
-    [[0, 0, 42, 13], [0, 13, 13, 39], [29, 13, 13, 39], [13, 26, 16, 10]],
-    [[0, 0, 42, 13], [0, 13, 13, 39], [29, 13, 13, 20], [13, 23, 16, 10]],
-    [[0, 0, 42, 11], [0, 11, 13, 10], [0, 21, 42, 11], [29, 32, 13, 9], [0, 41, 42, 11]] ];
+  var PLANK = [ [[0, 0, 42, 13], [14, 13, 14, 39]],                                                               // four block letters cut from old planks, each 42 wide: T, O, L, I
+    [[0, 0, 42, 13], [0, 13, 13, 26], [29, 13, 13, 26], [0, 39, 42, 13]],
+    [[0, 0, 13, 52], [0, 39, 42, 13], [13, 0, 29, 4, 1]],                                                           // the L has no top of its own, so an iron rail carries the platform across
+    [[0, 0, 42, 13], [14, 13, 14, 26], [0, 39, 42, 13]] ];
   function plankLetter(x, ox, oy, rects, r) {
     var i, q, px, a;
     for (i = 0; i < rects.length; i++) { a = rects[i]; x.fillStyle = 'rgba(12,40,18,0.55)'; x.fillRect(ox + a[0] + 3, oy + a[1] + 3, a[2], a[3]); }
     for (i = 0; i < rects.length; i++) { a = rects[i]; fr(x, ox + a[0] - 1, oy + a[1] - 1, a[2] + 2, a[3] + 2, '#4e3820'); }
     for (i = 0; i < rects.length; i++) {
-      a = rects[i]; fr(x, ox + a[0], oy + a[1], a[2], a[3], '#c39a62');
+      a = rects[i];
+      if (a[4]) { fr(x, ox + a[0], oy + a[1], a[2], a[3], '#3a3a40'); fr(x, ox + a[0], oy + a[1], a[2], 1, '#77777f'); for (px = a[0] + 6; px < a[0] + a[2]; px += 9) fr(x, ox + px, oy + a[1] + 2, 1, 1, '#1d1820'); continue; }
+      fr(x, ox + a[0], oy + a[1], a[2], a[3], '#c39a62');
       for (px = a[0]; px < a[0] + a[2]; px += 5) { q = r(); fr(x, ox + px, oy + a[1], Math.min(5, a[0] + a[2] - px), a[3], q < 0.3 ? '#d3ac74' : q < 0.55 ? '#b38a54' : '#c39a62'); fr(x, ox + px, oy + a[1], 1, a[3], '#96703f'); }
       for (q = 0; q < a[2] * a[3] / 26; q++) fr(x, ox + a[0] + 1 + Math.floor(r() * (a[2] - 2)), oy + a[1] + Math.floor(r() * (a[3] - 3)), 1, 3, r() < 0.5 ? '#a27c48' : '#dcb880');
     }
-    fr(x, ox, oy, 42, 1, '#f0d6a2'); fr(x, ox, oy + 1, 42, 1, '#dcb880');
+    for (i = 0; i < rects.length; i++) { a = rects[i]; if (!a[4] && a[1] === 0) { fr(x, ox + a[0], oy, a[2], 1, '#f0d6a2'); fr(x, ox + a[0], oy + 1, a[2], 1, '#dcb880'); } }
   }
   function chair(x, px, base, flip) {                                                                           // a red mesh patio chair, side on, 14 wide
     var X = function (o, w) { return flip ? px + 14 - o - w : px + o; }, q;
@@ -4868,7 +5033,7 @@ window.ZBR_FIREBASE = {"apiKey": "AIzaSyCMdFNHkNPSGG3kC2GicK4feoQOb-KZnSs", "dat
     if (flash > 0) flash--;
     for (i = 0; i < clouds.length; i++) { clouds[i].x += clouds[i].v; if (clouds[i].x > W + 10) clouds[i].x = -clouds[i].s.width - 10; }
   }
-  function clearFx() { ASSIST = {}; GROW = {}; PHIST = {}; GAZE.length = 0; parts.length = 0; stars.length = 0; kos.length = 0; bursts.length = 0; nums.length = 0; shake = 0; flash = 0; }
+  function clearFx() { ASSIST = {}; GROW = {}; PHIST = {}; PPOS = {}; AWAY = {}; GAZE.length = 0; parts.length = 0; stars.length = 0; kos.length = 0; bursts.length = 0; nums.length = 0; shake = 0; flash = 0; }
 
   /* ---------- tiny 3x5 font for name tags ---------- */
   var GL = { 0: '111101101101111', 5: '111100110001110', 6: '011100110101010', 7: '111001010010010', 8: '010101010101010', 9: '010101011001110', '%': '101001010100101', P: '110101110100100', C: '011100100100011', U: '101101101101111', 1: '010110010010111', 2: '110001010100111', 3: '110001010001110', 4: '101101111001001' };
@@ -4922,6 +5087,7 @@ window.ZBR_FIREBASE = {"apiKey": "AIzaSyCMdFNHkNPSGG3kC2GicK4feoQOb-KZnSs", "dat
     }
     for (i = 0; i < views.length; i++) if (CH[views[i].char].forms) drawTrainer(ctx, views[i], t);
     for (i = 0; i < views.length; i++) { v = views[i]; if (!v.out && !(v.dead > 0)) { if (RO.clutch(v) && CH[v.char].clutchTxt) clutchGlow(ctx, v, t); drawMoveFx(ctx, v, t, 0); } }
+    AWAY = {}; for (i = 0; i < sc.projs.length; i++) if (sc.projs[i].kind === 'buddy') AWAY[sc.projs[i].slot] = 1;
     for (i = 0; i < views.length; i++) { v = views[i]; if (!v.out && !(v.dead > 0)) drawFighter(ctx, v, t); }
     for (i = 0; i < views.length; i++) { v = views[i]; if (!v.out && !(v.dead > 0)) { drawSwoosh(ctx, v); drawMoveFx(ctx, v, t, 1); } }
     for (i = 0; i < sc.projs.length; i++) {
@@ -5004,6 +5170,28 @@ window.ZBR_FIREBASE = {"apiKey": "AIzaSyCMdFNHkNPSGG3kC2GicK4feoQOb-KZnSs", "dat
       else if (p.kind === 'javelin') { var ja = Math.atan2(p.vy, Math.abs(p.vx)); for (var jz = -9; jz <= 9; jz++) fr(ctx, qx + d * jz, qy + Math.round(Math.tan(ja) * jz), 2, jz > 5 ? 2 : 1, jz > 5 ? '#c7ccd6' : '#8a5a3a'); fr(ctx, qx + d * 10, qy + Math.round(Math.tan(ja) * 10), 1, 1, '#ffffff'); }
       else if (p.kind === 'chick') { var ch = (t >> 2) % 2; fr(ctx, qx - 6, qy - 4, 12, 8, OUT); fr(ctx, qx - 5, qy - 3, 10, 6, '#f6d24a'); fr(ctx, qx + d * 5, qy - 2 + ch, 2, 2, '#f08a2c'); fr(ctx, qx + d * 3, qy - 5, 2, 2, '#e0474c'); fr(ctx, qx + d * 2, qy - 2, 1, 1, OUT); fr(ctx, qx - d * 6 - 1, qy + 1 - ch, 3, 2, '#f08a2c'); }
       else if (p.kind === 'bolt') { for (var bz = 0; bz < 5; bz++) fr(ctx, qx - d * (bz * 3) - 1, qy + ((bz + (t >> 1)) % 2 ? 2 : -2), 4, 2, bz % 2 ? '#7fd4ff' : '#ffffff'); fr(ctx, qx + d * 2 - 1, qy - 1, 4, 3, '#ffffff'); }
+      else if (p.kind === 'can') {                              // DK's empty, end over end
+        var cq = (t >> 2) % 2; fr(ctx, qx - (cq ? 4 : 3), qy - (cq ? 3 : 4), cq ? 8 : 6, cq ? 6 : 8, OUT); fr(ctx, qx - (cq ? 3 : 2), qy - (cq ? 2 : 3), cq ? 6 : 4, cq ? 4 : 6, '#e8a83a');
+        if (cq) { fr(ctx, qx - 3, qy - 2, 1, 4, '#d9dde6'); fr(ctx, qx, qy - 2, 2, 4, '#fff6d8'); } else { fr(ctx, qx - 2, qy - 3, 4, 1, '#d9dde6'); fr(ctx, qx - 2, qy, 4, 2, '#fff6d8'); }
+        if (t % 3 === 0) parts.push({ x: p.x, y: p.y, vx: 0, vy: 0.2, life: 8, col: '#fff6d8', g: 0.02, s: 1 });
+      }
+      else if (p.kind === 'reign') {                            // Golden reign goes off: a ring of gold bursting out from him
+        var rk = p.owner + ':' + p.id, rb = ASSIST[rk] || (ASSIST[rk] = t), ra = t - rb, rr = 10 + ra * 5, rz;
+        if (ra === 0) { emit(p.x, p.y, 30, ['#fff1a8', '#f2c14e', '#ffffff'], 3.4, 22, -0.01, 2); bursts.push({ x: p.x, y: p.y, life: 8, max: 8, r: 24, col: '#fff1a8', ax: 0, ay: 0 }); shake = Math.max(shake, 3); flash = Math.max(flash, 2); }
+        for (rz = 0; rz < 28; rz++) { var rg = rz * 0.2244 + t * 0.1; fr(ctx, qx + Math.round(Math.cos(rg) * rr) - 2, qy + Math.round(Math.sin(rg) * rr * 0.62) - 2, 4, 4, OUT); }
+        for (rz = 0; rz < 28; rz++) { var rg2 = rz * 0.2244 + t * 0.1; fr(ctx, qx + Math.round(Math.cos(rg2) * rr) - 1, qy + Math.round(Math.sin(rg2) * rr * 0.62) - 1, 2, 2, rz % 3 ? '#f2c14e' : '#ffffff'); }
+      }
+      else if (p.kind === 'buddy') {                            // Fastball: the other half of Cam & Joe, curled up and spinning
+        var ov = null, bk; for (bk = 0; bk < views.length; bk++) if (views[bk].slot === p.slot) ov = views[bk];
+        var oc = ov && ov.stocks != null ? RO.spec(ov) : null;
+        if (oc && oc.duo != null) {
+          var bv = {}; for (bk in ov) bv[bk] = ov[bk];
+          bv.form = oc.duo; bv.x = p.x; bv.y = p.y + 12; bv.face = d; bv.act = null; bv.af = 0; bv.hitstun = 0; bv.vx = 0; bv.grounded = true; bv.stocks = null; bv.spirit = 0; bv.still = true; bv.flash = 0; bv.invuln = 0; bv.ledge = 0; bv.squat = 0;
+          bv._pose = function (bp) { bp.by = 4; bp.hd = 4; bp.lean = 2; bp.aa = -50; bp.wa = -50; bp.ba = -130; bp.l1 = [2, 5]; bp.l2 = [-1, 5]; bp.rot = (t >> 1) % 4; bp.idle = false; bp.expr = 'attack'; };
+          drawFighter(ctx, bv, t);
+        } else { disc(ctx, qx, qy, 8, OUT); disc(ctx, qx, qy, 7, PCOL[p.slot % 4]); }
+        if (t % 2 === 0) parts.push({ x: p.x - d * 8, y: p.y + (Math.random() - 0.5) * 10, vx: -d * 0.6, vy: 0, life: 9, col: '#ffffff', g: 0, s: 2 });
+      }
       else if (p.kind === 'eblast') {                           // Eldritch blast: a jagged bolt with a white-hot head
         var ez, ey;
         for (ez = 0; ez < 8; ez++) { ey = qy + (((ez * 5 + (t >> 1)) % 3) - 1) * 2; fr(ctx, qx - d * (ez * 4) - 3, ey - 2, 6, 5, OUT); }
@@ -6355,8 +6543,93 @@ window.ZBR_FIREBASE = {"apiKey": "AIzaSyCMdFNHkNPSGG3kC2GicK4feoQOb-KZnSs", "dat
     else if (kind === 'egg') tone('sine', 600, 950, 0.06, 0.04);
     else if (kind === 'ball') tone('sine', 200, 120, 0.1, 0.06);
     else if (kind === 'bubble') { tone('sine', 300, 720, 0.26, 0.05); tone('sine', 500, 900, 0.1, 0.03, 0.2); }
+    else if (kind === 'reign') { tone('sawtooth', 220, 880, 0.3, 0.07); tone('square', 660, 1320, 0.22, 0.04, 0.05); noise(0.25, 0.05); }   // Golden reign goes off
+    else if (kind === 'can') { tone('square', 1700, 900, 0.05, 0.03); noise(0.05, 0.02); }                                              // an empty can, thrown
+    else if (kind === 'buddy') { tone('triangle', 240, 620, 0.2, 0.06); noise(0.1, 0.03); }                                             // Fastball
     else tone('square', 900, 1300, 0.05, 0.03);
   }
+  /* ---------- music ----------
+     Two pieces, played live by a small step sequencer: a build-up that loops on the title screen, and the main theme for the menus.
+     150 beats a minute in D minor, sixteen steps to the bar. Pressing start on the title lands a hit and drops straight into the theme.
+     Music stops while a real match is on. A browser only lets sound begin after a key press or a tap, so the pieces start then. */
+  var MUS = { kind: null, want: null, gain: null, next: 0, step: 0, timer: 0 }, MVOL = 0.42, STEP = 0.1;
+  function hz(n) { return 440 * Math.pow(2, (n - 69) / 12); }
+  function mnote(c, out, type, n, t, dur, vol) {
+    var o = c.createOscillator(), gn = c.createGain();
+    o.type = type; o.frequency.setValueAtTime(hz(n), t);
+    gn.gain.setValueAtTime(0.0001, t); gn.gain.linearRampToValueAtTime(vol, t + 0.008); gn.gain.exponentialRampToValueAtTime(0.0008, t + dur);
+    o.connect(gn); gn.connect(out); o.start(t); o.stop(t + dur + 0.03);
+  }
+  function mhit(c, out, t, dur, vol, bright) {                       // a drum made of noise: snare, hat or crash
+    var s = c.createBufferSource(), gn = c.createGain(), f = c.createBiquadFilter(), b = c._zn, d, i;
+    if (!b) { b = c._zn = c.createBuffer(1, Math.floor(c.sampleRate * 1.5), c.sampleRate); d = b.getChannelData(0); for (i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1; }
+    s.buffer = b; f.type = 'highpass'; f.frequency.value = bright; gn.gain.setValueAtTime(vol, t); gn.gain.exponentialRampToValueAtTime(0.0008, t + dur);
+    s.connect(f); f.connect(gn); gn.connect(out); s.start(t, Math.random() * 0.4); s.stop(t + dur + 0.03);
+  }
+  function mkick(c, out, t, vol) {
+    var o = c.createOscillator(), gn = c.createGain();
+    o.type = 'sine'; o.frequency.setValueAtTime(150, t); o.frequency.exponentialRampToValueAtTime(42, t + 0.13);
+    gn.gain.setValueAtTime(vol, t); gn.gain.exponentialRampToValueAtTime(0.0008, t + 0.2); o.connect(gn); gn.connect(out); o.start(t); o.stop(t + 0.24);
+  }
+  var CHORDS = [[38, 62, 65, 69, 74], [34, 58, 62, 65, 70], [41, 65, 69, 72, 77], [36, 60, 64, 67, 72]];        // D minor, B flat, F, C: bass note, then four chord notes
+  var LEAD = [[69, 0, 0, 74, 0, 0, 77, 0, 76, 0, 74, 0, 0, 0, 69, 0], [70, 0, 0, 74, 0, 0, 77, 0, 79, 0, 77, 0, 74, 0, 0, 0],
+    [72, 0, 0, 77, 0, 0, 81, 0, 79, 0, 77, 0, 0, 0, 72, 0], [76, 0, 0, 79, 0, 0, 76, 0, 74, 0, 72, 0, 76, 0, 74, 0],
+    [69, 0, 0, 74, 0, 0, 77, 0, 76, 0, 74, 0, 0, 0, 81, 0], [82, 0, 0, 81, 0, 0, 77, 0, 79, 0, 77, 0, 74, 0, 0, 0],
+    [72, 0, 0, 77, 0, 0, 81, 0, 84, 0, 81, 0, 0, 0, 77, 0], [76, 0, 0, 79, 0, 0, 84, 0, 81, 0, 79, 0, 76, 0, 0, 0]];
+  function stepMain(c, out, step, t) {
+    var bar = Math.floor(step / 16) % 8, s = step % 16, ch = CHORDS[bar % 4], n = LEAD[bar][s], len = 1;
+    if (s === 0 || s === 8 || (s === 10 && bar % 4 === 3)) mkick(c, out, t, 0.9);
+    if (s === 4 || s === 12) mhit(c, out, t, 0.16, 0.42, 1400);
+    if (s % 2 === 0) mhit(c, out, t, 0.04, s % 4 === 2 ? 0.2 : 0.1, 7000);
+    if (s % 2 === 0) mnote(c, out, 'triangle', ch[0] + (s % 8 === 6 ? 12 : 0), t, 0.18, 0.6);
+    mnote(c, out, 'square', ch[1 + (s % 4)], t, 0.09, 0.07);
+    if (n) { while (len < 4 && s + len < 16 && !LEAD[bar][s + len]) len++; mnote(c, out, 'square', n, t, STEP * len + 0.06, 0.17); mnote(c, out, 'triangle', n - 12, t, STEP * len, 0.12); }
+    if (s === 0 && bar % 4 === 0) mhit(c, out, t, 1.1, 0.16, 5000);                                                      // a crash at the top of each phrase
+  }
+  function stepTitle(c, out, step, t) {                              // four bars that keep tightening, then start again
+    var bar = Math.floor(step / 16) % 4, s = step % 16, u = (bar * 16 + s) / 64, arp = [62, 69, 74, 76], o, gn;
+    if (s % 2 === 0 || bar === 3) mnote(c, out, 'triangle', 38, t, 0.16, 0.5);
+    if (bar >= 2 ? true : bar === 1 ? s % 2 === 0 : s % 4 === 0) mnote(c, out, 'square', arp[(s >> (bar >= 2 ? 0 : bar === 1 ? 1 : 2)) % 4] + (bar === 3 ? 12 : 0), t, 0.1, 0.06 + 0.05 * u);
+    if (bar >= 2 && s % 4 === 0) mkick(c, out, t, 0.8);
+    if (bar === 1 ? s === 4 || s === 12 : bar === 2 ? s % 2 === 0 : bar === 3) mhit(c, out, t, 0.08, 0.12 + 0.3 * u, 1600);
+    if (bar === 3 && s >= 12) mhit(c, out, t + STEP / 2, 0.06, 0.4, 1600);                                              // the roll doubles at the very end
+    if (bar === 0 && s === 0) {                                                                                         // a rising tone under all four bars
+      o = c.createOscillator(); gn = c.createGain(); o.type = 'sawtooth'; o.frequency.setValueAtTime(110, t); o.frequency.exponentialRampToValueAtTime(880, t + 6.4);
+      gn.gain.setValueAtTime(0.0001, t); gn.gain.linearRampToValueAtTime(0.07, t + 6.3); gn.gain.linearRampToValueAtTime(0.0001, t + 6.4); o.connect(gn); gn.connect(out); o.start(t); o.stop(t + 6.45);
+    }
+  }
+  function musTick() {
+    if (!ac || !MUS.kind || !MUS.gain) return;
+    if (MUS.next < ac.currentTime) { MUS.step += Math.ceil((ac.currentTime - MUS.next) / STEP); MUS.next = ac.currentTime + 0.02; }      // the tab was asleep: carry on from now
+    while (MUS.next < ac.currentTime + 0.3) { try { (MUS.kind === 'title' ? stepTitle : stepMain)(ac, MUS.gain, MUS.step, MUS.next); } catch (e) {} MUS.step++; MUS.next += STEP; }
+  }
+  /* Bring what is playing into line with what the current screen wants. Safe to call any time; it does nothing until sound is allowed. */
+  function musSync() {
+    var old = MUS.gain, was = MUS.kind, t;
+    if (!ac || MUS.want === MUS.kind) return;
+    try { if (ac.state === 'suspended' && ac.resume) ac.resume(); } catch (e) {}
+    t = ac.currentTime;
+    if (old) { try { old.gain.cancelScheduledValues(t); old.gain.setValueAtTime(old.gain.value, t); old.gain.linearRampToValueAtTime(0.0001, t + (MUS.want === 'main' ? 0.04 : 0.5)); } catch (e) {} g.setTimeout(function () { try { old.disconnect(); } catch (e) {} }, 1200); }
+    MUS.kind = MUS.want; MUS.gain = null;
+    if (!MUS.kind) return;
+    MUS.gain = ac.createGain(); MUS.gain.gain.value = muted ? 0 : MVOL; MUS.gain.connect(ac.destination); MUS.step = 0; MUS.next = t + 0.05;
+    if (MUS.kind === 'main' && S.screen === 'main' && (was === 'title' || MUS.fromBoot)) {                              // the hit as the title gives way to the theme
+      tone('sine', 160, 28, 0.9, 0.9); noise(1.1, 0.3); tone('square', 293.66, 293.66, 0.5, 0.12); tone('square', 440, 440, 0.5, 0.1); tone('square', 587.33, 587.33, 0.6, 0.1);
+    }
+    MUS.fromBoot = false;
+    if (!MUS.timer) MUS.timer = g.setInterval(musTick, 60);
+    musTick();
+  }
+  function musWant(screen) { if (S.screen === 'boot' && screen === 'main') MUS.fromBoot = true; MUS.want = screen === 'boot' ? 'title' : screen === 'game' ? null : 'main'; }
+  RO.music = { now: function () { return MUS.kind; },
+    /* Render a few seconds of a piece without playing it, and report how loud it is. Used to check levels. */
+    check: function (kind, secs) {
+      var c = new (g.OfflineAudioContext || g.webkitOfflineAudioContext)(1, Math.floor(44100 * secs), 44100), out = c.createGain(), i;
+      out.gain.value = MVOL; out.connect(c.destination);
+      for (i = 0; i * STEP < secs - 0.2; i++) (kind === 'title' ? stepTitle : stepMain)(c, out, i, 0.05 + i * STEP);
+      return c.startRendering().then(function (b) { var d = b.getChannelData(0), pk = 0, sq = 0, k, quiet = 0; for (k = 0; k < d.length; k++) { var a = Math.abs(d[k]); if (a > pk) pk = a; sq += a * a; if (a < 0.002) quiet++; } return { peak: +pk.toFixed(3), rms: +Math.sqrt(sq / d.length).toFixed(3), silentShare: +(quiet / d.length).toFixed(2) }; });
+    } };
+
   function sfx(e) {
     switch (e.t) {
       case 'jump': tone('square', 300, 620, 0.09, 0.04); break;
@@ -6433,7 +6706,7 @@ window.ZBR_FIREBASE = {"apiKey": "AIzaSyCMdFNHkNPSGG3kC2GicK4feoQOb-KZnSs", "dat
     return out;
   }
   g.addEventListener('keydown', function (e) {
-    initAudio();
+    initAudio(); musSync();
     if (e.target && /INPUT|SELECT|TEXTAREA/.test(e.target.tagName)) return;
     if (S.mode === 'demo' && !e.repeat && !e.ctrlKey && !e.metaKey && !e.altKey && uiKey(e)) { e.preventDefault(); return; }
     if (S.mode === 'demo') { if (/^Arrow/.test(e.code) && S.screen !== 'game' && $('sheet').hidden) e.preventDefault(); return; }
@@ -6442,7 +6715,7 @@ window.ZBR_FIREBASE = {"apiKey": "AIzaSyCMdFNHkNPSGG3kC2GicK4feoQOb-KZnSs", "dat
   });
   g.addEventListener('keyup', function (e) { keys[e.code] = false; });
   g.addEventListener('blur', function () { keys = {}; });
-  g.addEventListener('pointerdown', initAudio, true);
+  g.addEventListener('pointerdown', function () { initAudio(); musSync(); }, true);
 
   function setupTouch() {
     var stick = $('stick'), nub = $('nub'), id = null;
@@ -6483,7 +6756,8 @@ window.ZBR_FIREBASE = {"apiKey": "AIzaSyCMdFNHkNPSGG3kC2GicK4feoQOb-KZnSs", "dat
   function snap() { return { name: S.name, ch: S.ch, sk: S.sk, tab: S.tab, p2: S.p2, muted: muted, nameSet: S.nameSet, sk2: S.sk2, cpu: S.cpuChar, stage: S.stage, screen: S.screen === 'select' ? 'select' : 'main', sel: SEL.mode }; }
   function show(name) {
     if (S.screen === 'select' && name !== 'select' && name !== 'game' && SEL.mode === 'party' && net.my.r) net.push({ r: 0 });
-    S.screen = name;
+    musWant(name);
+    S.screen = name; musSync();
     $('boot').hidden = name !== 'boot'; $('mainmenu').hidden = name !== 'main'; $('select').hidden = name !== 'select';
     $('chrome').hidden = name === 'game' || name === 'boot';
     closeSheet();
@@ -6491,16 +6765,23 @@ window.ZBR_FIREBASE = {"apiKey": "AIzaSyCMdFNHkNPSGG3kC2GicK4feoQOb-KZnSs", "dat
   }
   function setMute(m) {
     muted = m;
+    if (MUS.gain && ac) try { MUS.gain.gain.setValueAtTime(muted ? 0 : MVOL, ac.currentTime); } catch (e) {}
     ['btn-mute', 'btn-mute2'].forEach(function (id) { $(id).textContent = muted ? 'Sound off' : 'Sound on'; $(id).setAttribute('aria-pressed', String(muted)); });
   }
 
   /* ---------- main menu ---------- */
   var MENUS = {
     main: [
-      { id: 'practice', label: 'PRACTICE', sub: 'An empty stage to try every move.' },
+      { id: 'single', label: 'SINGLE PLAYER', sub: 'Practice, the computer, and infinite mode.' },
       { id: 'vs', label: 'VS PLAYER', sub: 'A friend on this keyboard, or online by link.' },
+      { id: 'stats', label: 'MATCH STATS', sub: 'Results from matches between real players.' },
+      { id: 'account', label: 'ACCOUNT', sub: 'Sign in to play online and keep your unlocks.' }],
+    single: [
+      { id: 'practice', label: 'PRACTICE', sub: 'An empty stage to try every move.' },
       { id: 'cpu', label: 'VS COMPUTER', sub: 'Take on a computer opponent.' },
-      { id: 'account', label: 'ACCOUNT', sub: 'Sign in to keep your unlocks on any device.' }],
+      { id: 'infinite', label: 'INFINITE MODE', sub: 'Three stocks against one fighter after another.' },
+      { id: 'story', label: 'STORY MODE', sub: 'The Zeta Beta story.' },
+      { id: 'back', label: 'BACK', sub: '', plain: true }],
     vs: [
       { id: 'local', label: 'SAME KEYBOARD', sub: 'Two players share this keyboard.' },
       { id: 'party', label: 'ONLINE PARTY', sub: 'Friends who open your link join your party.' },
@@ -6525,13 +6806,14 @@ window.ZBR_FIREBASE = {"apiKey": "AIzaSyCMdFNHkNPSGG3kC2GicK4feoQOb-KZnSs", "dat
       b.type = 'button'; b.className = 'opt' + (it.plain ? ' plain' : ''); b.id = 'opt-' + i;
       if (!it.plain) {
         cv = document.createElement('canvas'); cv.width = 76; cv.height = 48; cv.setAttribute('aria-hidden', 'true'); b.appendChild(cv);
-        if (it.id === 'practice') scene(cv, [{ c: S.ch, sk: S.sk[S.ch], slot: 0, x: 38 }]);
+        if (it.id === 'practice' || it.id === 'single' || it.id === 'story') scene(cv, [{ c: S.ch, sk: S.sk[S.ch], slot: 0, x: 38 }]);
+        else if (it.id === 'infinite') scene(cv, [{ c: S.ch, sk: S.sk[S.ch], slot: 0, x: 14 }, { c: other(S.ch), slot: 1, x: 38, flip: true }, { c: nextCh(S.ch, 1), slot: 1, x: 62, flip: true }]);
         else if (it.id === 'cpu') scene(cv, [{ c: S.ch, sk: S.sk[S.ch], slot: 0, x: 22 }, { c: other(S.ch), slot: 1, x: 54, flip: true }]);
         else if (it.id === 'party') scene(cv, [{ c: S.ch, sk: S.sk[S.ch], slot: 0, x: 14 }, { c: other(S.ch), slot: 2, x: 38, flip: true }, { c: nextCh(S.ch, 1), slot: 1, x: 62, flip: true }]);
         else scene(cv, [{ c: S.ch, sk: S.sk[S.ch], slot: 0, x: 22 }, { c: S.p2, sk: S.sk2[S.p2], slot: 1, x: 54, flip: true }]);
       }
       nm.textContent = it.label; tx.appendChild(nm);
-      if (it.sub) { sub.textContent = it.sub; tx.appendChild(sub); }
+      if (it.sub) { sub.textContent = it.sub + (it.id === 'infinite' && infBest() ? ' Your best: ' + infBest() + '.' : ''); tx.appendChild(sub); }
       b.appendChild(tx);
       b.addEventListener('click', function () { S.mi = i; chooseMenu(); });
       b.addEventListener('pointerenter', function () { if (S.mi !== i) { S.mi = i; markMenu(); } });
@@ -6547,17 +6829,21 @@ window.ZBR_FIREBASE = {"apiKey": "AIzaSyCMdFNHkNPSGG3kC2GicK4feoQOb-KZnSs", "dat
     var it = MENUS[S.menu][S.mi];
     sfx({ t: 'ok' });
     if (it.id === 'vs') openMenu('vs', 0);
-    else if (it.id === 'back') openMenu('main', 1);
+    else if (it.id === 'single') openMenu('single', 0);
+    else if (it.id === 'back') openMenu('main', S.menu === 'single' ? 0 : 1);
+    else if (it.id === 'story') { var sb = $('opt-' + S.mi), ss = sb && sb.querySelector('span'); if (ss) ss.textContent = 'Coming later.'; }
+    else if (it.id === 'stats') openStats();
     else if (it.id === 'account') { openSheet('ACCOUNT', 'stats'); window.ZBR_ACCT.render($('stats')); }
+    else if (it.id === 'party' && window.ZBR_ACCT.ready && !window.ZBR_ACCT.uid()) { openSheet('ACCOUNT', 'stats'); window.ZBR_ACCT.render($('stats'), 'Online Party needs an account, so everyone knows who they are playing. Sign in, or pick a username and a password and press Create account. Then choose Online Party again.'); }
     else openSelect(it.id);
   }
-  function menuBack() { if (S.menu === 'vs') { sfx({ t: 'back' }); openMenu('main', 1); } }
+  function menuBack() { if (S.menu !== 'main') { sfx({ t: 'back' }); openMenu('main', S.menu === 'single' ? 0 : 1); } }
 
   /* ---------- fighter select ---------- */
   /* Each slot has a cursor on the roster (cur), a fighter (pick, -1 for Random) and whether it is locked in.
      Slot 0 is this player. Slot 1 is player 2 on the same keyboard, or the CPU, which starts locked on Random. */
   var SEL = { mode: 'cpu', slots: 2, cur: [0, 0], pick: [0, -1], lock: [false, false], active: 0, drawn: ['', ''] };
-  var MODE_NAME = { practice: 'PRACTICE', cpu: 'VS COMPUTER', local: 'VS PLAYER: SAME KEYBOARD', party: 'VS PLAYER: ONLINE PARTY' };
+  var MODE_NAME = { practice: 'PRACTICE', cpu: 'VS COMPUTER', infinite: 'INFINITE MODE', local: 'VS PLAYER: SAME KEYBOARD', party: 'VS PLAYER: ONLINE PARTY' };
   var STAT = ['Speed', 'Power', 'Weight'];
   function tileOf(c) { return c < 0 ? CH.length : c; }
   function charOf(t) { return t >= CH.length ? -1 : t; }
@@ -6625,9 +6911,10 @@ window.ZBR_FIREBASE = {"apiKey": "AIzaSyCMdFNHkNPSGG3kC2GicK4feoQOb-KZnSs", "dat
     SEL.cur[0] = tileOf(SEL.pick[0]); SEL.cur[1] = tileOf(SEL.pick[1]);
     if (keep && two) SEL.active = 1;
     $('sel-mode').textContent = MODE_NAME[mode];
-    $('slot-1').hidden = !two; $('side-party').hidden = mode !== 'party'; $('side-practice').hidden = mode !== 'practice';
+    $('slot-1').hidden = !two; $('side-party').hidden = mode !== 'party'; $('side-practice').hidden = mode !== 'practice'; $('side-infinite').hidden = mode !== 'infinite';
+    if (mode === 'infinite') { infPanel(); $('inf-note').textContent = window.ZBR_ACCT && window.ZBR_ACCT.uid() ? 'Your best is saved to your account, ' + window.ZBR_ACCT.name() + '.' : 'Your best is saved in this browser, under the name ' + S.name + '.'; }
     $('tag-1').textContent = mode === 'cpu' ? 'CPU' : 'P2';
-    $('btn-fight').hidden = mode === 'party'; $('btn-fight').textContent = mode === 'practice' ? 'START PRACTICE' : 'FIGHT!';
+    $('btn-fight').hidden = mode === 'party'; $('btn-fight').textContent = mode === 'practice' ? 'START PRACTICE' : mode === 'infinite' ? 'START THE RUN' : 'FIGHT!';
     for (var i = 0; i <= CH.length; i++) $('chip-' + i + '-1').textContent = mode === 'cpu' ? 'CPU' : 'P2';
     $('nick').value = S.name;
     $('stage-note').hidden = mode !== 'party';
@@ -6635,7 +6922,7 @@ window.ZBR_FIREBASE = {"apiKey": "AIzaSyCMdFNHkNPSGG3kC2GicK4feoQOb-KZnSs", "dat
     if (mode === 'party') { net.push({ c: S.ch, sk: S.sk[S.ch] || 0 }); refreshLobby(); }
     try { $('select').scrollTop = 0; } catch (e) {}
   }
-  function leaveSelect() { openMenu(SEL.mode === 'local' || SEL.mode === 'party' ? 'vs' : 'main', SEL.mode === 'cpu' ? 2 : SEL.mode === 'party' ? 1 : 0); }
+  function leaveSelect() { var m = SEL.mode; if (m === 'local' || m === 'party') openMenu('vs', m === 'party' ? 1 : 0); else openMenu('single', m === 'cpu' ? 1 : m === 'infinite' ? 2 : 0); }
   function allLocked() { return SEL.lock[0] && (SEL.slots < 2 || SEL.lock[1]); }
   function persist(slot) {
     var c = SEL.pick[slot];
@@ -6712,12 +6999,13 @@ window.ZBR_FIREBASE = {"apiKey": "AIzaSyCMdFNHkNPSGG3kC2GicK4feoQOb-KZnSs", "dat
       for (s = 0; s < 2; s++) { el.classList.toggle('h' + s, s < SEL.slots && SEL.cur[s] === i); el.classList.toggle('k' + s, s < SEL.slots && SEL.cur[s] === i && SEL.lock[s]); }
     }
     for (s = 0; s < SEL.slots; s++) drawSlot(s);
+    if (SEL.mode === 'infinite') infPanel();
     $('slots').classList.toggle('solo', SEL.slots < 2);
     if (!SEL.lock[0]) hint = SEL.mode === 'local' ? 'Player 1, pick your fighter. Player 2 can pick at the same time with the arrow keys.' : 'Pick your fighter.';
     else if (SEL.mode === 'local' && !SEL.lock[1]) hint = 'Player 2, pick your fighter.';
     else if (cpu) hint = 'Pick another tile to choose who the CPU plays, or start the fight.';
     else if (SEL.mode === 'party') hint = 'Ready up when you are set. Tap your portrait to change fighter.';
-    else if (SEL.mode === 'practice') hint = 'Tap your portrait to change fighter, or start.';
+    else if (SEL.mode === 'practice' || SEL.mode === 'infinite') hint = 'Tap your portrait to change fighter, or start.';
     else hint = 'Both locked in. Start the fight.';
     if ($('sel-hint').textContent !== hint) $('sel-hint').textContent = hint;
     $('btn-fight').disabled = !allLocked();
@@ -6877,12 +7165,22 @@ window.ZBR_FIREBASE = {"apiKey": "AIzaSyCMdFNHkNPSGG3kC2GicK4feoQOb-KZnSs", "dat
   function trackStart(mode, opt) {
     TRK = mode === 'party' || mode === 'local' ? { id: mode === 'party' && opt && opt.id ? 'p-' + String(opt.id).replace(/[^A-Za-z0-9_-]/g, '') : 'l-' + Date.now().toString(36) + '-' + rnd(1e6).toString(36), mode: mode, p: {}, done: false } : null;
   }
+  function lastHitOf(v) {                                            // who last hit this fighter: their key, or null
+    var lh = v.lastHit, i;
+    if (!lh && v.key) for (i = 0; i < net.peers.length; i++) if (net.peers[i].peer === v.key && net.peers[i].presence) lh = net.peers[i].presence.lh;
+    return Array.isArray(lh) && typeof lh[0] === 'string' ? lh[0] : null;
+  }
   function track(views) {
+    var by = {}, k;
     if (!TRK || TRK.done) return;
+    views.forEach(function (v) { if (!TRK.p[v.slot]) TRK.p[v.slot] = { slot: v.slot, key: v.key, n: v.name || 'Player', c: v.char, sk: v.skin | 0, taken: 0, dealt: 0, last: 0, st: v.stocks, falls: 0, kos: 0, sd: 0, kop: [] }; });
+    for (k in TRK.p) if (TRK.p[k].key != null) by[TRK.p[k].key] = TRK.p[k];
     views.forEach(function (v) {
-      var r = TRK.p[v.slot] || (TRK.p[v.slot] = { slot: v.slot, key: v.key, n: v.name || 'Player', c: v.char, sk: v.skin | 0, taken: 0, last: 0, st: v.stocks, falls: 0 }), dm = v.dmg | 0;
-      if (dm > r.last) r.taken += dm - r.last; r.last = dm;
-      if (v.stocks < r.st) r.falls += r.st - v.stocks; r.st = v.stocks; r.out = !!v.out; if (v.name) r.n = v.name; r.c = v.char;
+      var r = TRK.p[v.slot], dm = v.dmg | 0, a = by[lastHitOf(v)];
+      if (a === r) a = null;
+      if (v.stocks < r.st) { r.falls += r.st - v.stocks; if (r.kop.length < 12) r.kop.push(r.last); if (a) a.kos++; else r.sd++; }      // a stock lost: at what damage, and to whom
+      if (dm > r.last) { r.taken += dm - r.last; if (a) a.dealt += dm - r.last; }
+      r.last = dm; r.st = v.stocks; r.out = !!v.out; if (v.name) r.n = v.name; r.c = v.char;
     });
   }
   function saveMatch(winKey) {
@@ -6892,8 +7190,8 @@ window.ZBR_FIREBASE = {"apiKey": "AIzaSyCMdFNHkNPSGG3kC2GicK4feoQOb-KZnSs", "dat
     list = Object.keys(t.p).map(function (k) { return t.p[k]; }).sort(function (a, b) { return a.slot - b.slot; });
     if (list.length < 2 || !DB) return;
     win = list.filter(function (r) { return winKey != null ? r.key === winKey : !r.out; });
-    doc = { v: 1, at: Date.now(), mode: t.mode, stage: RO.STAGE.id | 0, secs: Math.round(W.frame / 60), win: win.length === 1 ? win[0].slot : -1,
-      players: list.map(function (r) { return { slot: r.slot, n: net.cleanName(r.n) || 'Player', c: r.c | 0, sk: r.sk | 0, left: Math.max(0, r.st | 0), taken: Math.round(r.taken), falls: r.falls | 0 }; }) };
+    doc = { v: 2, at: Date.now(), mode: t.mode, stage: RO.STAGE.id | 0, secs: Math.round(W.frame / 60), win: win.length === 1 ? win[0].slot : -1,
+      players: list.map(function (r) { return { slot: r.slot, n: net.cleanName(r.n) || 'Player', c: r.c | 0, sk: r.sk | 0, left: Math.max(0, r.st | 0), taken: Math.round(r.taken), dealt: Math.round(r.dealt), falls: r.falls | 0, kos: r.kos | 0, sd: r.sd | 0, kop: r.kop.slice() }; }) };
     try { DB.doc('matches/' + t.id).set(doc).then(function () {}, function () {}); } catch (e) {}
   }
   /* The stats screen: everything is worked out from the saved matches each time it opens. */
@@ -6913,13 +7211,15 @@ window.ZBR_FIREBASE = {"apiKey": "AIzaSyCMdFNHkNPSGG3kC2GicK4feoQOb-KZnSs", "dat
     var note = document.createElement('p'), F = {}, P = {}, H = {}, rows;
     box.textContent = ''; note.className = 'note';
     note.textContent = (L.length ? L.length + (L.length === 1 ? ' match recorded. ' : ' matches recorded. ') : 'No matches recorded yet. ') +
-      'Online party and same-keyboard matches are saved when they end, with each player\'s name, fighter and result, and everyone who can open this game can see them here. A match is only saved if someone playing in it is allowed to save to this page.';
+      'Online party and same-keyboard matches are saved when they end, with each player\'s name, fighter and result. Every signed-in player can see them here.';
     box.appendChild(note);
     if (!L.length) return;
     L.forEach(function (d) {
       d.players.forEach(function (p) {
-        var f = F[p.c] || (F[p.c] = { g: 0, w: 0, taken: 0 }), nm = net.cleanName(p.n) || 'Player', q = P[nm] || (P[nm] = { g: 0, w: 0, picks: {} });
+        var f = F[p.c] || (F[p.c] = { g: 0, w: 0, taken: 0, dealt: 0, dn: 0, kp: 0, kn: 0 }), nm = net.cleanName(p.n) || 'Player', q = P[nm] || (P[nm] = { g: 0, w: 0, picks: {} });
         f.g++; q.g++; f.taken += Number(p.taken) || 0; q.picks[p.c] = (q.picks[p.c] || 0) + 1;
+        if (typeof p.dealt === 'number') { f.dealt += p.dealt; f.dn++; }
+        if (Array.isArray(p.kop)) p.kop.forEach(function (x) { if (typeof x === 'number' && isFinite(x)) { f.kp += x; f.kn++; } });
         if (d.win === p.slot) { f.w++; q.w++; }
       });
       if (d.players.length === 2 && d.players[0].c !== d.players[1].c && d.win >= 0) {
@@ -6927,8 +7227,8 @@ window.ZBR_FIREBASE = {"apiKey": "AIzaSyCMdFNHkNPSGG3kC2GicK4feoQOb-KZnSs", "dat
         if (d.win === lo.slot) h.a++; else if (d.win === hi.slot) h.b++;
       }
     });
-    rows = Object.keys(F).map(function (c) { return [CH[c].name, F[c].g, F[c].w, pct(F[c].w, F[c].g), Math.round(F[c].taken / F[c].g) + '%']; }).sort(function (x, y) { return y[1] - x[1] || y[2] - x[2]; });
-    statTable(box, 'FIGHTERS', ['Fighter', 'Played', 'Wins', 'Win rate', 'Damage taken a match'], rows);
+    rows = Object.keys(F).map(function (c) { return [CH[c].name, F[c].g, F[c].w, pct(F[c].w, F[c].g), F[c].dn ? Math.round(F[c].dealt / F[c].dn) + '%' : '-', Math.round(F[c].taken / F[c].g) + '%', F[c].kn ? Math.round(F[c].kp / F[c].kn) + '%' : '-']; }).sort(function (x, y) { return y[1] - x[1] || y[2] - x[2]; });
+    statTable(box, 'FIGHTERS', ['Fighter', 'Played', 'Wins', 'Win rate', 'Damage dealt a match', 'Damage taken a match', 'Loses a stock at'], rows);
     rows = Object.keys(P).map(function (n) { var best = Object.keys(P[n].picks).sort(function (x, y) { return P[n].picks[y] - P[n].picks[x]; })[0]; return [n, P[n].g, P[n].w, pct(P[n].w, P[n].g), CH[best].name]; }).sort(function (x, y) { return y[1] - x[1] || y[2] - x[2]; });
     statTable(box, 'PLAYERS', ['Player', 'Played', 'Wins', 'Win rate', 'Most played'], rows);
     rows = Object.keys(H).map(function (k) { var h = H[k]; return [CH[h.lo].name + ' vs ' + CH[h.hi].name, h.a + h.b, h.a + ' - ' + h.b]; }).sort(function (x, y) { return y[1] - x[1]; });
@@ -6939,11 +7239,23 @@ window.ZBR_FIREBASE = {"apiKey": "AIzaSyCMdFNHkNPSGG3kC2GicK4feoQOb-KZnSs", "dat
         d.players.map(function (p) { return (net.cleanName(p.n) || 'Player') + ' (' + CH[p.c].name + ')'; }).join(' vs '), w ? net.cleanName(w.n) || 'Player' : 'Draw', st ? st.name : '', (Number(d.secs) || 0) + 's'];
     });
     statTable(box, 'LATEST MATCHES', ['When', 'Players', 'Winner', 'Stage', 'Length'], rows);
+    if (window.ZBR_ACCT) {                                           // the web build: every saved match as one file, for balancing
+      var dl = document.createElement('button'); dl.className = 'btn alt'; dl.type = 'button'; dl.id = 'btn-match-data'; dl.textContent = 'Download match data';
+      dl.addEventListener('click', function () {
+        var a = document.createElement('a'), u = URL.createObjectURL(new Blob([JSON.stringify(L.map(function (d) {
+          return { at: d.at, mode: d.mode, stage: (RO.STAGES[d.stage | 0] || {}).name || '', seconds: d.secs, winnerSlot: d.win,
+            players: d.players.map(function (p) { return { slot: p.slot, name: net.cleanName(p.n) || 'Player', fighter: CH[p.c].name, outfit: p.sk | 0, stocksLeft: p.left, damageDealt: p.dealt, damageTaken: p.taken, stocksLost: p.falls, knockOuts: p.kos, selfDestructs: p.sd, lostStocksAt: p.kop || [] }; }) };
+        }), null, 1)], { type: 'application/json' }));
+        a.href = u; a.download = 'zeta-beta-rumble-matches.json'; document.body.appendChild(a); a.click(); a.remove(); setTimeout(function () { URL.revokeObjectURL(u); }, 2000);
+      });
+      box.appendChild(dl);
+    }
   }
   function openStats() {
     var box = $('stats'), msg = document.createElement('p'), timer, wait = 'Loading matches…', fail = 'The match records cannot be reached right now. Close this and try again in a moment.';
     box.textContent = ''; msg.className = 'note'; box.appendChild(msg);
     openSheet('MATCH STATS', 'stats');
+    if (window.ZBR_ACCT && window.ZBR_ACCT.ready && !window.ZBR_ACCT.uid()) { msg.textContent = 'Sign in from ACCOUNT on the main menu to see match stats.'; return; }
     if (!DB) { msg.textContent = window.claude ? 'Match records are still connecting, or are not available in this view. Close this and try again in a moment.' : 'Match records are not kept in this copy of the game.'; return; }
     msg.textContent = wait;
     timer = setTimeout(function () { if (msg.textContent === wait) msg.textContent = fail; }, 10000);
@@ -7001,15 +7313,70 @@ window.ZBR_FIREBASE = {"apiKey": "AIzaSyCMdFNHkNPSGG3kC2GicK4feoQOb-KZnSs", "dat
         W.locals.push(sim.makeFighter(c0, 0, 'L0', S.name, 'p1', 99, k0));
         W.locals[0].x = 200; S.count = 0;
       }
-      if (mode === 'cpu' || mode === 'local' || mode === 'practice') { S.lastMode = mode; net.push({ ph: 3, r: 0 }); }
+      else if (mode === 'infinite') {                                // three stocks, and one computer fighter after another
+        W.locals.push(sim.makeFighter(c0, 0, 'L0', S.name, 'p1', 3, k0));
+        S.inf = { n: 0, ch: c0, best: infBest(), cbest: infBest(c0), last: c0, wait: 0, id: 0, rec: false, crec: false };
+        W.locals.push(infFoe(false));
+      }
+      if (mode === 'cpu' || mode === 'local' || mode === 'practice' || mode === 'infinite') { S.lastMode = mode; net.push({ ph: 3, r: 0 }); }
     }
     if (mode !== 'demo') show('game'); else if (S.screen === 'game') openMenu('main', 0);
     $('results').hidden = true; $('hud').hidden = mode === 'demo';
     $('banner').textContent = ''; $('banner').className = ''; $('cards').textContent = ''; S.cardKey = '';
+    if (mode === 'infinite') infShow(); else $('infscore').textContent = '';
     $('btn-leave').textContent = mode === 'spectate' ? 'Stop watching' : mode === 'practice' ? 'Leave practice' : 'Leave match';
     $('btn-dummy').hidden = $('btn-reset').hidden = mode !== 'practice'; $('btn-clutch').hidden = mode !== 'practice' || !CH[W.locals[0].char].clutchTxt; $('btn-clutch').textContent = 'Clutch: off'; $('btn-dummy').textContent = 'Add dummy'; $('movename').textContent = ''; S.mvSeq = -1; S.mvT = 0;
     showTouch();
     if (mode === 'demo') { refreshLobby(); } else { try { cv.focus(); } catch (e) {} }
+  }
+  /* Infinite mode. The score is how many fighters you knock out before your three stocks are gone. Each opponent has one stock and no
+     clutch factor, a new one drops in from the top a moment after the last one goes, and your damage carries over.
+     The best score is kept on the account when signed in on the web build, otherwise in this browser under the player's name. */
+  var IKEY = 'zbr-inf-best';
+  function ikey() { return IKEY + ':' + encodeURIComponent(String(S.name || 'Player').trim().toLowerCase()); }
+  /* Two kinds of best: one for each fighter (c is the fighter's number) and one overall (no c). */
+  function infBest(c) {
+    var id = c == null ? '' : CH[c].id;
+    if (window.ZBR_ACCT && window.ZBR_ACCT.uid()) return window.ZBR_ACCT.num('infBest' + (id ? '_' + id : ''));
+    try { return Math.max(0, parseInt(localStorage.getItem(ikey() + (id ? ':' + id : '')), 10) || 0); } catch (e) { return 0; }
+  }
+  function infSave(n, c) {
+    var id = c == null ? '' : CH[c].id;
+    if (window.ZBR_ACCT && window.ZBR_ACCT.uid()) window.ZBR_ACCT.set('infBest' + (id ? '_' + id : ''), n); else try { localStorage.setItem(ikey() + (id ? ':' + id : ''), String(n)); } catch (e) {}
+  }
+  function infPanel() {                                              // the fighter select panel: overall best, and the best with the fighter under the cursor
+    var c = SEL.pick[0];
+    $('inf-best').textContent = 'YOUR BEST: ' + infBest();
+    $('inf-char').textContent = c >= 0 ? 'WITH ' + CH[c].name.toUpperCase() + ': ' + infBest(c) : 'RANDOM FIGHTER';
+  }
+  function infFoe(drop) {
+    var c, F;
+    do c = rndCh(); while (c === S.inf.last);
+    S.inf.last = c; S.inf.id++;
+    F = sim.makeFighter(c, 1, 'I' + S.inf.id, CH[c].name, 'cpu', 1, rnd(CH[c].skins.length)); F.noCl = true;
+    if (drop) { F.x = 240; F.y = 64; F.grounded = false; F.invuln = 90; F.face = S.W.locals[0].x > 240 ? 1 : -1; }
+    return F;
+  }
+  function infShow() { $('infscore').textContent = 'KNOCK-OUTS ' + S.inf.n + '  ·  BEST WITH ' + CH[S.inf.ch].name.toUpperCase() + ' ' + Math.max(S.inf.cbest, S.inf.n) + '  ·  YOUR BEST ' + Math.max(S.inf.best, S.inf.n); }
+  function infResult() {
+    var I = S.inf, nm = CH[I.ch].name;
+    if (I.rec) return 'Your new best with any fighter! The old one was ' + I.best + '.';
+    if (I.crec) return 'A new best with ' + nm + '! The old one was ' + I.cbest + '. Your best with any fighter is ' + I.best + '.';
+    return 'Your best with ' + nm + ' is ' + I.cbest + '. Your best with any fighter is ' + I.best + '.';
+  }
+  function infTick() {
+    var W = S.W, me = W.locals[0], foe = W.locals[1];
+    if (me.out) {
+      if (S.inf.n > S.inf.cbest) { infSave(S.inf.n, S.inf.ch); S.inf.crec = true; }
+      if (S.inf.n > S.inf.best) { infSave(S.inf.n); S.inf.rec = true; }
+      finish(null, false, '');
+    } else if (foe && foe.out) {
+      if (!S.inf.wait) { S.inf.n++; S.inf.wait = 50; infShow(); sfx({ t: 'ok' }); }
+      else if (--S.inf.wait === 1) {
+        for (var pq = W.projs.length - 1; pq >= 0; pq--) if (W.projs[pq].owner === foe.key) W.projs.splice(pq, 1);
+        W.locals[1] = infFoe(true); S.cpuMem[1] = {}; S.inf.wait = 0; S.cardKey = '';
+      }
+    }
   }
   /* Practice: an optional standing dummy, a reset, and a label for the move just used. */
   function toggleDummy() {
@@ -7058,7 +7425,7 @@ window.ZBR_FIREBASE = {"apiKey": "AIzaSyCMdFNHkNPSGG3kC2GicK4feoQOb-KZnSs", "dat
     if (S.mode === 'party' || S.mode === 'spectate') net.clearMatch(S.mode === 'party' && S.match ? S.match.id : null);
     else net.push({ ph: 0 });
     startMatch('demo');
-    if (home === true || !MODE_NAME[m]) openMenu('main', m === 'cpu' ? 2 : m === 'practice' ? 0 : 1); else openSelect(m, true);
+    if (home === true || !MODE_NAME[m]) openMenu('main', m === 'local' || m === 'party' ? 1 : 0); else openSelect(m, true);
   }
   function finish(name, isMe, winKey) {
     saveMatch(winKey);
@@ -7066,14 +7433,14 @@ window.ZBR_FIREBASE = {"apiKey": "AIzaSyCMdFNHkNPSGG3kC2GicK4feoQOb-KZnSs", "dat
     var me0 = S.W && S.W.locals && S.W.locals[0];                   // ten wins as Shulminator unlock Sid
     if (me0 && me0.char === 0 && me0.ctrl !== 'cpu' && !me0.out && name && (S.mode === 'cpu' || S.mode === 'local' || (S.mode === 'party' && isMe))) {
       var w0 = shulWins(), w1 = w0 + 1; if (window.ZBR_ACCT && window.ZBR_ACCT.uid()) window.ZBR_ACCT.set('shulWins', w1); else try { localStorage.setItem(wkey(), String(w1)); } catch (e) {}
-      S.unlockMsg = w1 === 10 ? 'A new fighter has joined the roster: Sid!' : w1 < 10 ? 'Shulminator wins: ' + w1 + ' of 10.' : '';
+      S.unlockMsg = w1 === 10 ? 'A new fighter has joined the roster: Sid!' : w1 < 10 ? 'Shulminator wins: ' + w1 + ' of ???.' : '';
     }
     $('banner').textContent = 'GAME!'; sfx({ t: 'win' });
   }
   function showResults() {
     $('banner').textContent = '';
-    $('res-title').textContent = S.winName ? S.winName.toUpperCase() + ' WINS!' : 'DRAW!';
-    $('res-sub').textContent = (S.mode === 'party' ? (S.winMe ? 'You took the last stock.' : 'Head back to the party for another round.') : '') + (S.unlockMsg ? (S.mode === 'party' ? ' ' : '') + S.unlockMsg : '');
+    $('res-title').textContent = S.mode === 'infinite' ? S.inf.n + (S.inf.n === 1 ? ' KNOCK-OUT' : ' KNOCK-OUTS') : S.winName ? S.winName.toUpperCase() + ' WINS!' : 'DRAW!';
+    $('res-sub').textContent = S.mode === 'infinite' ? infResult() : (S.mode === 'party' ? (S.winMe ? 'You took the last stock.' : 'Head back to the party for another round.') : '') + (S.unlockMsg ? (S.mode === 'party' ? ' ' : '') + S.unlockMsg : '');
     $('btn-again').hidden = S.mode === 'party';
     $('btn-back').textContent = S.mode === 'party' ? 'Back to the party' : 'Change fighters';
     $('results').hidden = false;
@@ -7092,6 +7459,8 @@ window.ZBR_FIREBASE = {"apiKey": "AIzaSyCMdFNHkNPSGG3kC2GicK4feoQOb-KZnSs", "dat
     else if (S.mode === 'cpu' || S.mode === 'local') {
       alive = W.locals.filter(function (F) { return !F.out; });
       if (alive.length <= 1) finish(alive[0] ? alive[0].name : null, !!alive[0] && alive[0].ctrl !== 'cpu', alive[0] ? alive[0].key : '');
+    } else if (S.mode === 'infinite') {
+      infTick();
     } else if (S.mode === 'party') {
       r = net.checkEnd(W, S.match, W.locals[0]);
       if (r) { net.push({ ph: 2 }); finish(r.winner ? (r.winner === net.me.peer ? S.name : net.nameOf(r.winner)) : null, r.winner === net.me.peer, r.winner || ''); }
@@ -7189,7 +7558,7 @@ window.ZBR_FIREBASE = {"apiKey": "AIzaSyCMdFNHkNPSGG3kC2GicK4feoQOb-KZnSs", "dat
       S.name = net.cleanName(d.name) || 'Player'; S.nameSet = d.nameSet !== false && S.name !== 'Player';
       S.ch = Math.max(0, Math.min(CH.length - 1, d.ch | 0));
       if (Array.isArray(d.sk)) S.sk = CH.map(function (C, i) { return (d.sk[i] | 0) % C.skins.length; });
-      if (d.tab === 'cpu' || d.tab === 'local' || d.tab === 'party' || d.tab === 'practice') S.tab = d.tab;
+      if (d.tab === 'cpu' || d.tab === 'local' || d.tab === 'party' || d.tab === 'practice' || d.tab === 'infinite') S.tab = d.tab;
       S.p2 = Math.max(0, Math.min(CH.length - 1, d.p2 == null ? 1 : d.p2 | 0)); muted = !!d.muted;
       if (Array.isArray(d.sk2)) S.sk2 = CH.map(function (C, i) { return (d.sk2[i] | 0) % C.skins.length; });
       if (d.cpu != null) S.cpuChar = Math.max(-1, Math.min(CH.length - 1, d.cpu | 0));
@@ -7210,6 +7579,14 @@ window.ZBR_FIREBASE = {"apiKey": "AIzaSyCMdFNHkNPSGG3kC2GicK4feoQOb-KZnSs", "dat
     startMatch('demo');
     if (back) { if (back.screen === 'select' && MODE_NAME[back.sel]) openSelect(back.sel); else openMenu('main', 0); }
     else { show('boot'); RO.boot.play({ sfx: sfx }); }
+    g.ZBR_ENTER = function () {                                    // the web build calls this once someone has signed in: play the title again, now with sound
+      var el = $('boot');
+      initAudio();
+      if (S.screen !== 'boot') return;
+      RO.boot.skip(); el.classList.remove('still', 'open', 'shake'); Array.prototype.forEach.call(el.querySelectorAll('.w'), function (w) { w.classList.remove('in'); });
+      $('press').hidden = true; $('boot-cv').classList.remove('lit'); void el.offsetWidth;
+      RO.boot.play({ sfx: sfx }); musSync();
+    };
     if (document.fonts && document.fonts.ready) document.fonts.ready.then(function () { drawPortraits(); if (S.screen === 'select') { SEL.drawn = ['', '']; drawSelect(); } });
     last = performance.now();
     g.requestAnimationFrame(loop);
