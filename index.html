@@ -259,7 +259,7 @@ claude-header{display:flex;align-items:center;justify-content:flex-end;gap:8px;m
         <button class="btn go" id="btn-start" type="button" disabled>Start match</button>
         <button class="btn alt" id="btn-watch" type="button" hidden>Watch the match</button>
       </div>
-      <p class="note">Send this link to your friends. Everyone who opens it lands in this party. Then each of you picks a fighter and readies up.</p>
+      <p class="note">Lobbies hold four players. Opening the site puts you in the first lobby with a free place. To bring a friend into this one, send them this link; if it is full they go to the next lobby.</p>
       <div class="row"><input id="party-link" readonly aria-label="Party link" style="flex:1;min-width:0;font:inherit;padding:6px 8px;background:#1b1730;color:#fff4dc;border:3px solid #14101f"><button class="btn alt" id="btn-copy" type="button">Copy link</button></div>
     </aside>
     <aside class="panel side" id="side-practice" hidden aria-labelledby="h-practice">
@@ -382,20 +382,24 @@ WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 </script>
 <script>
 /* Party play outside Claude. The game talks to a "room": it sets its own state and hears everyone else's. Here that room is carried over
-   PeerJS. Everyone who opens the same link (the same code after the #) is in one party. Whoever gets there first hosts; the others
-   connect to the host, who passes each player's state on. If the host leaves, the first player to notice takes over the room. */
+   PeerJS, and rooms are numbered lobbies of four. Opening the site puts you in the first lobby with a free place: lobby 1, then 2, and
+   so on. A link ending in #lobby3 asks for lobby 3 and moves on from there if it is full. Whoever gets to a lobby first hosts it; the
+   others connect to the host, who passes each player's state on. If the host leaves, the first player to notice takes the lobby over.
+   Everyone sends a short heartbeat, so a player whose page closed or went to sleep drops off the list within a few seconds. */
 (function (g) {
   'use strict';
-  var PREFIX = 'zeta-beta-rumble-v1-', ABC = 'abcdefghjkmnpqrstuvwxyz23456789', MAX_GUESTS = 7;
-  var code = ((g.location.hash || '').match(/^#([a-z0-9]{4,10})$/i) || [])[1], i;
-  if (!code) {
-    code = ''; for (i = 0; i < 6; i++) code += ABC.charAt(Math.floor(Math.random() * ABC.length));
-    try { g.history.replaceState(null, '', '#' + code); } catch (e) { g.location.hash = code; }
-  }
-  code = code.toLowerCase();
-  var hostId = PREFIX + code, peer = null, up = null, links = {}, isHost = false, live = false, timer = null, started = false;
+  var PREFIX = 'zeta-beta-rumble-v2-lobby-', SEATS = 4, MAX_LOBBY = 40, BEAT = 2000, DEAD = 9000;
+  var lobby = Math.max(1, Math.min(MAX_LOBBY, parseInt(((g.location.hash || '').match(/^#lobby(\d{1,2})$/i) || [])[1], 10) || 1));
+  var hostId = '', peer = null, up = null, links = {}, seen = {}, drops = {}, hostSeen = 0, isHost = false, live = false, timer = null, started = false;
   var me = { peer: '', kind: 'viewer', isMe: true, sameTab: true, presence: {} }, others = Object.create(null), peersCb = null, connCb = null;
 
+  /* Show which lobby this is: in the address, the invite box and the panel's heading. */
+  function label() {
+    var box = g.document.getElementById('party-link'), h = g.document.getElementById('h-party');
+    try { if (g.location.hash !== '#lobby' + lobby) g.history.replaceState(null, '', '#lobby' + lobby); } catch (e) {}
+    if (box) box.value = g.location.href;
+    if (h) h.textContent = 'ONLINE PARTY: LOBBY ' + lobby;
+  }
   function list() { var out = [me], k; for (k in others) out.push(others[k]); return out; }
   function fire(joined, updated, left) {
     if (!peersCb) return;
@@ -411,16 +415,16 @@ WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
   function dropAll() { var gone = [], k; for (k in others) gone.push(others[k]); others = Object.create(null); if (gone.length) fire(null, null, gone); }
   function send(c, msg) { try { if (c && c.open) c.send(msg); } catch (e) {} }
   function cast(msg, except) { for (var k in links) if (k !== except) send(links[k], msg); }
-  function shut() { var p = peer; peer = null; up = null; links = {}; isHost = false; if (p) try { p.destroy(); } catch (e) {} }
+  function shut() { var p = peer; peer = null; up = null; links = {}; seen = {}; drops = {}; isHost = false; if (p) try { p.destroy(); } catch (e) {} }
   function retry(ms) { if (timer) return; setLive(false); timer = g.setTimeout(function () { timer = null; start(); }, ms || 1500); }
 
   /* First try to be the host by taking the room's own id. If it is taken, someone is hosting: join them instead. */
   function start() {
     var mine;
-    shut(); dropAll();
+    shut(); dropAll(); hostId = PREFIX + lobby;
     try { mine = new g.Peer(hostId); } catch (e) { retry(4000); return; }
     peer = mine;
-    mine.on('open', function () { if (peer !== mine) return; isHost = true; me.peer = hostId; setLive(true); fire(); });
+    mine.on('open', function () { if (peer !== mine) return; isHost = true; me.peer = hostId; label(); setLive(true); fire(); });
     mine.on('connection', function (c) { if (peer === mine) hostLink(c); else try { c.close(); } catch (e) {} });
     mine.on('disconnected', function () { if (peer === mine && isHost && !mine.destroyed) g.setTimeout(function () { if (peer === mine && !mine.destroyed) try { mine.reconnect(); } catch (e) {} }, 1500); });
     mine.on('error', function (err) {
@@ -436,7 +440,7 @@ WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
     mine.on('open', function (id) {
       var c;
       if (peer !== mine) return;
-      me.peer = id; c = mine.connect(hostId, { reliable: true, serialization: 'json' }); up = c;
+      me.peer = id; hostSeen = Date.now(); c = mine.connect(hostId, { reliable: true, serialization: 'json' }); up = c;
       wait = g.setTimeout(function () { if (peer === mine && !live) retry(300); }, 12000);          // the link never opened: start over
       c.on('open', function () { if (peer === mine) send(c, { t: 'hello', p: me.presence }); });
       c.on('data', function (m) { if (peer === mine) fromHost(m); });
@@ -448,8 +452,11 @@ WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
   function fromHost(m) {
     var k, e, fresh, joined = [];
     if (!m || typeof m !== 'object') return;
+    hostSeen = Date.now();
+    if (m.t === 'full') { lobby = lobby >= MAX_LOBBY ? 1 : lobby + 1; if (timer) { g.clearTimeout(timer); timer = null; } start(); return; }      // no place here: try the next lobby
+    if (m.t === 'bye') { retry(300 + Math.random() * 700); return; }                                                                 // the host is leaving
     if (m.t === 'all' && m.peers && typeof m.peers === 'object') {
-      others = Object.create(null);
+      others = Object.create(null); label();
       for (k in m.peers) if (Object.prototype.hasOwnProperty.call(m.peers, k) && okId(k) && k !== me.peer) { e = entry(k); merge(e.presence, m.peers[k]); joined.push(e); }
       setLive(true); fire(joined);
     } else if ((m.t === 'join' || m.t === 'u') && okId(m.id) && m.id !== me.peer) {
@@ -457,21 +464,34 @@ WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
     } else if (m.t === 'left' && okId(m.id) && others[m.id]) { e = others[m.id]; delete others[m.id]; fire(null, null, [e]); }
   }
   function hostLink(c) {
-    var id = c.peer, n = 0, k;
-    for (k in links) n++;
-    if (!okId(id) || n >= MAX_GUESTS) { try { c.close(); } catch (e) {} return; }
-    function gone() { var e = others[id]; if (links[id] === c) delete links[id]; if (e) { delete others[id]; cast({ t: 'left', id: id }); fire(null, null, [e]); } }
+    var id = c.peer;
+    if (!okId(id)) { try { c.close(); } catch (e) {} return; }
+    function gone() { var e = others[id]; if (links[id] === c) { delete links[id]; delete seen[id]; delete drops[id]; } if (e) { delete others[id]; cast({ t: 'left', id: id }); fire(null, null, [e]); } }
     c.on('data', function (m) {
-      var e, all, k2;
+      var e, all, k2, n = 1;
       if (!m || typeof m !== 'object' || peer === null || !isHost) return;
-      if (m.t === 'hello') {
-        links[id] = c; e = entry(id); e.presence = {}; merge(e.presence, m.p);
+      if (m.t === 'hello' && !links[id]) {
+        for (k2 in links) n++;
+        if (n >= SEATS) { send(c, { t: 'full' }); g.setTimeout(function () { try { c.close(); } catch (e2) {} }, 800); return; }
+        links[id] = c; seen[id] = Date.now(); drops[id] = gone; e = entry(id); e.presence = {}; merge(e.presence, m.p);
         all = {}; all[me.peer] = me.presence; for (k2 in others) if (k2 !== id) all[k2] = others[k2].presence;
         send(c, { t: 'all', peers: all }); cast({ t: 'join', id: id, p: e.presence }, id); fire([e]);
-      } else if (m.t === 'p' && others[id]) { e = others[id]; merge(e.presence, m.p); cast({ t: 'u', id: id, p: m.p }, id); fire(null, [e]); }
+      } else if (links[id] === c) {
+        seen[id] = Date.now();
+        if (m.t === 'p' && others[id]) { e = others[id]; merge(e.presence, m.p); cast({ t: 'u', id: id, p: m.p }, id); fire(null, [e]); }
+        else if (m.t === 'bye') { gone(); try { c.close(); } catch (e3) {} }
+      }
     });
     c.on('close', gone); c.on('error', gone);
   }
+  /* The heartbeat. The host drops anyone it has not heard from; a guest who has not heard from the host goes looking for the lobby again. */
+  g.setInterval(function () {
+    var now = Date.now(), k;
+    if (!peer) return;
+    if (isHost) { cast({ t: 'hb' }); for (k in links) if (now - (seen[k] || 0) > DEAD && drops[k]) { var c = links[k]; drops[k](); try { c.close(); } catch (e) {} } }
+    else if (live) { send(up, { t: 'hb' }); if (now - hostSeen > DEAD) retry(300 + Math.random() * 700); }
+  }, BEAT);
+  function leave() { if (isHost) cast({ t: 'bye' }); else send(up, { t: 'bye' }); shut(); }
 
   var room = {
     presence: function (patch) {
@@ -487,22 +507,159 @@ WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
     if (!started) { started = true; start(); }
     return Promise.resolve(room);
   } };
-  g.addEventListener('pagehide', shut);
+  g.addEventListener('pagehide', leave);
 
   /* The invite row in the party panel. */
   function wire() {
     var box = g.document.getElementById('party-link'), btn = g.document.getElementById('btn-copy');
     if (!box || !btn) return;
-    box.value = g.location.href;
+    label();
     box.addEventListener('focus', function () { box.select(); });
     btn.addEventListener('click', function () {
       var done = function () { btn.textContent = 'Copied'; g.setTimeout(function () { btn.textContent = 'Copy link'; }, 1600); };
-      box.value = g.location.href;
       if (g.navigator.clipboard && g.navigator.clipboard.writeText) g.navigator.clipboard.writeText(box.value).then(done, function () { box.select(); });
       else { box.select(); try { g.document.execCommand('copy'); done(); } catch (e) {} }
     });
   }
   if (g.document.readyState === 'loading') g.document.addEventListener('DOMContentLoaded', wire); else wire();
+})(window);
+
+</script>
+<script>
+window.ZBR_FIREBASE = {"apiKey": "AIzaSyCMdFNHkNPSGG3kC2GicK4feoQOb-KZnSs", "databaseURL": "https://zetabetarumble-default-rtdb.firebaseio.com"};
+/* Accounts for the web build: a username and a password, kept by Firebase Authentication, and a small record of unlocks for each account in
+   the Firebase Realtime Database. No Firebase library is loaded; these are its plain web calls. The service signs people in by email, so a
+   username is stored as a made-up address on a domain reserved for examples (name@zbr.example.com). No mail is ever sent to it.
+   Passwords go straight to Firebase and are never stored by the game. What stays in this browser is the sign-in session and a copy of
+   the account's unlocks, so the game still works when the service cannot be reached. */
+(function (g) {
+  'use strict';
+  var CFG = g.ZBR_FIREBASE && g.ZBR_FIREBASE.apiKey && g.ZBR_FIREBASE.databaseURL ? g.ZBR_FIREBASE : null;
+  var SKEY = 'zbr-acct-session', DKEY = 'zbr-acct-data:', EMAIL = '@zbr.example.com', sess = null, data = { unlocks: {} }, dirty = {}, box = null, busy = false, msg = '';
+  function ls(k, v) { try { if (v === undefined) return g.localStorage.getItem(k); if (v === null) g.localStorage.removeItem(k); else g.localStorage.setItem(k, v); } catch (e) {} return null; }
+  function parse(s) { try { return JSON.parse(s); } catch (e) { return null; } }
+  function clean(d) {
+    var o = { unlocks: {} }, k, u = d && typeof d === 'object' ? d.unlocks : null;
+    if (u && typeof u === 'object') for (k in u) if (Object.prototype.hasOwnProperty.call(u, k) && /^[A-Za-z0-9_]{1,24}$/.test(k) && typeof u[k] === 'number' && isFinite(u[k])) o.unlocks[k] = Math.max(0, Math.min(1e6, Math.floor(u[k])));
+    return o;
+  }
+  function keep() { if (sess) { ls(SKEY, JSON.stringify({ uid: sess.uid, name: sess.name, refresh: sess.refresh })); ls(DKEY + sess.uid, JSON.stringify(data)); } }
+  function out() { sess = null; data = { unlocks: {} }; dirty = {}; ls(SKEY, null); }
+  (function () {
+    var s = parse(ls(SKEY));
+    if (CFG && s && typeof s.uid === 'string' && /^[A-Za-z0-9_-]{1,128}$/.test(s.uid) && typeof s.refresh === 'string' && typeof s.name === 'string') { sess = { uid: s.uid, name: s.name.slice(0, 12), refresh: s.refresh, token: '', exp: 0 }; data = clean(parse(ls(DKEY + sess.uid))); }
+  })();
+
+  function post(url, body, form) {
+    return g.fetch(url, { method: 'POST', headers: { 'Content-Type': form ? 'application/x-www-form-urlencoded' : 'application/json' }, body: form ? body : JSON.stringify(body) }).then(function (r) {
+      return r.json().then(function (j) { if (!r.ok) throw new Error(String((j && j.error && (j.error.message || j.error)) || 'FAILED')); return j; }, function () { throw new Error('FAILED'); });
+    });
+  }
+  function token() {
+    if (!sess) return Promise.reject(new Error('SIGNED_OUT'));
+    if (sess.token && Date.now() < sess.exp - 60000) return Promise.resolve(sess.token);
+    return post('https://securetoken.googleapis.com/v1/token?key=' + encodeURIComponent(CFG.apiKey), 'grant_type=refresh_token&refresh_token=' + encodeURIComponent(sess.refresh), true).then(function (j) {
+      if (!sess) throw new Error('SIGNED_OUT');
+      sess.token = String(j.id_token || ''); sess.refresh = String(j.refresh_token || sess.refresh); sess.exp = Date.now() + (Number(j.expires_in) || 3600) * 1000; keep(); return sess.token;
+    }, function (e) { if (/TOKEN_EXPIRED|USER_DISABLED|USER_NOT_FOUND|INVALID_REFRESH_TOKEN|INVALID_GRANT/.test(e.message)) { out(); draw(); } throw e; });
+  }
+  function db(method, path, body) {
+    return token().then(function (t) {
+      return g.fetch(String(CFG.databaseURL).replace(/\/+$/, '') + '/' + path + '.json?auth=' + encodeURIComponent(t), { method: method, headers: body === undefined ? {} : { 'Content-Type': 'application/json' }, body: body === undefined ? undefined : JSON.stringify(body) });
+    }).then(function (r) { if (!r.ok) throw new Error('DB_' + r.status); return r.json(); });
+  }
+  /* Bring this browser and the account into line. Counts only ever go up, so the larger of the two wins. */
+  function flush() {
+    var send = dirty, k, any = false;
+    for (k in send) any = true;
+    if (!sess || !any) return Promise.resolve();
+    dirty = {};
+    return db('PATCH', 'users/' + sess.uid + '/unlocks', send).then(function () {}, function () { for (var q in send) if (dirty[q] == null) dirty[q] = send[q]; });
+  }
+  function sync() {
+    var uid = sess && sess.uid;
+    if (!uid) return Promise.resolve();
+    return db('GET', 'users/' + uid).then(function (j) {
+      var far = clean(j), k;
+      if (!sess || sess.uid !== uid) return;
+      for (k in far.unlocks) if (!(data.unlocks[k] >= far.unlocks[k])) data.unlocks[k] = far.unlocks[k];
+      for (k in data.unlocks) if (!(far.unlocks[k] >= data.unlocks[k])) dirty[k] = data.unlocks[k];
+      keep(); draw(); return flush();
+    });
+  }
+  function nick() { return g.document.getElementById('nick'); }
+  function localWins() { var n = nick(), v = ls('zbr-shul-wins:' + encodeURIComponent(String((n && n.value) || 'Player').trim().toLowerCase())); return Math.max(0, parseInt(v, 10) || 0); }
+  function wear(name) { var n = nick(); if (!n) return; n.value = name; try { n.dispatchEvent(new g.Event('input', { bubbles: true })); } catch (e) {} }
+  function sign(create, name, pw) {
+    name = String(name || '').trim().toLowerCase(); pw = String(pw || '');
+    if (!/^[a-z0-9_-]{3,12}$/.test(name)) return Promise.reject(new Error('BAD_NAME'));
+    if (pw.length < 6) return Promise.reject(new Error('WEAK_PASSWORD'));
+    var seed = create ? localWins() : 0;
+    return post('https://identitytoolkit.googleapis.com/v1/accounts:' + (create ? 'signUp' : 'signInWithPassword') + '?key=' + encodeURIComponent(CFG.apiKey), { email: name + EMAIL, password: pw, returnSecureToken: true }).then(function (j) {
+      if (!j || typeof j.localId !== 'string' || !/^[A-Za-z0-9_-]{1,128}$/.test(j.localId)) throw new Error('FAILED');
+      sess = { uid: j.localId, name: name, refresh: String(j.refreshToken || ''), token: String(j.idToken || ''), exp: Date.now() + (Number(j.expiresIn) || 3600) * 1000 };
+      data = clean(parse(ls(DKEY + sess.uid))); dirty = {};
+      if (create && seed > 0) data.unlocks.shulWins = seed;                      // a new account starts with the wins already earned under this name in this browser
+      keep(); wear(name);
+      if (create) return db('PUT', 'users/' + sess.uid, { name: name, made: Date.now(), unlocks: data.unlocks }).then(function () {}, function () { for (var k in data.unlocks) dirty[k] = data.unlocks[k]; });
+      return sync().then(function () {}, function () {});
+    });
+  }
+  var WORDS = { BAD_NAME: 'Usernames are 3 to 12 letters, numbers, dashes or underscores.', WEAK_PASSWORD: 'Passwords need at least 6 characters.', EMAIL_EXISTS: 'That username is taken.',
+    INVALID_LOGIN_CREDENTIALS: 'Wrong username or password.', EMAIL_NOT_FOUND: 'Wrong username or password.', INVALID_PASSWORD: 'Wrong username or password.', USER_DISABLED: 'That account has been switched off.',
+    TOO_MANY_ATTEMPTS_TRY_LATER: 'Too many tries. Wait a few minutes and try again.', OPERATION_NOT_ALLOWED: 'Sign-in is not switched on for this site yet.' };
+  function say(e) {
+    var m = String((e && e.message) || ''), k;
+    if (/API key not valid|API_KEY_INVALID/i.test(m)) return 'This site\'s account key was rejected, so accounts cannot work until it is corrected.';
+    if (/CONFIGURATION_NOT_FOUND/.test(m)) return WORDS.OPERATION_NOT_ALLOWED;
+    for (k in WORDS) if (m.indexOf(k) === 0) return WORDS[k];
+    return 'The account service could not be reached. Check your connection and try again.';
+  }
+
+  /* The account panel. Everything is built as elements with plain text. */
+  function el(tag, text, cls) { var n = g.document.createElement(tag); if (text != null) n.textContent = text; if (cls) n.className = cls; return n; }
+  function field(label, type, id) {
+    var w = el('label'), i = el('input'); w.style.cssText = 'display:block;margin:0 0 10px'; w.appendChild(el('span', label)); w.lastChild.style.cssText = 'display:block;margin-bottom:3px';
+    i.type = type; i.id = id; i.maxLength = type === 'password' ? 64 : 12; i.autocomplete = type === 'password' ? 'current-password' : 'username'; i.spellcheck = false; i.autocapitalize = 'none';
+    i.style.cssText = 'width:100%;max-width:280px;font:inherit;padding:6px 8px;background:#1b1730;color:#fff4dc;border:3px solid #14101f'; w.appendChild(i); return w;
+  }
+  function draw() {
+    var w, row, a, b, u, p;
+    if (!box || !box.isConnected) return;
+    box.textContent = '';
+    if (!CFG) { box.appendChild(el('p', 'Accounts are not set up on this site yet.', 'note')); return; }
+    if (sess) {
+      w = Math.max(0, data.unlocks.shulWins | 0);
+      box.appendChild(el('p', 'Signed in as ' + sess.name + '.'));
+      box.appendChild(el('p', w >= 10 ? 'Sid: unlocked.' : 'Shulminator wins: ' + w + ' of 10. Ten unlock a new fighter.'));
+      box.appendChild(el('p', 'Your unlocks are saved to this account and follow you to any device you sign in on.', 'note'));
+      row = el('div', null, 'row'); a = el('button', 'Sign out', 'btn alt'); a.type = 'button'; a.id = 'acct-out';
+      a.addEventListener('click', function () { out(); msg = 'Signed out.'; draw(); }); row.appendChild(a); box.appendChild(row);
+    } else {
+      box.appendChild(el('p', 'Sign in to keep your unlocks on any device. New here? Pick a username and a password and press Create account.'));
+      box.appendChild(field('Username', 'text', 'acct-name')); box.appendChild(field('Password', 'password', 'acct-pass'));
+      row = el('div', null, 'row'); a = el('button', 'Sign in', 'btn'); b = el('button', 'Create account', 'btn alt'); a.type = b.type = 'button'; a.id = 'acct-in'; b.id = 'acct-new'; a.disabled = b.disabled = busy;
+      row.appendChild(a); row.appendChild(b); box.appendChild(row);
+      u = box.querySelector('#acct-name'); p = box.querySelector('#acct-pass');
+      var go = function (create) {
+        if (busy) return; busy = true; msg = create ? 'Creating your account…' : 'Signing in…'; var nm = u.value, pw = p.value; draw();
+        sign(create, nm, pw).then(function () { busy = false; msg = ''; draw(); }, function (e) { busy = false; msg = say(e); draw(); var f = box.querySelector('#acct-name'); if (f) f.value = nm; });
+      };
+      a.addEventListener('click', function () { go(false); }); b.addEventListener('click', function () { go(true); });
+      p.addEventListener('keydown', function (e) { if (e.key === 'Enter') go(false); });
+      box.appendChild(el('p', 'There is no password reset, so pick one you will remember, and do not reuse a password from anything important.', 'note'));
+    }
+    if (msg) { w = el('p', msg); w.id = 'acct-msg'; w.setAttribute('role', 'status'); box.appendChild(w); }
+  }
+  g.ZBR_ACCT = {
+    ready: !!CFG,
+    uid: function () { return sess ? sess.uid : null; },
+    name: function () { return sess ? sess.name : ''; },
+    num: function (k) { return Math.max(0, Number(data.unlocks[k]) || 0); },
+    set: function (k, v) { if (!sess || !/^[A-Za-z0-9_]{1,24}$/.test(k)) return; v = Math.max(0, Math.floor(Number(v) || 0)); if (data.unlocks[k] === v) return; data.unlocks[k] = v; dirty[k] = v; keep(); flush(); draw(); },
+    render: function (target) { box = target; msg = ''; draw(); }
+  };
+  if (sess) g.setTimeout(function () { sync().then(function () {}, function () {}); }, 1200);
 })(window);
 
 </script>
@@ -6342,7 +6499,8 @@ WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
     main: [
       { id: 'practice', label: 'PRACTICE', sub: 'An empty stage to try every move.' },
       { id: 'vs', label: 'VS PLAYER', sub: 'A friend on this keyboard, or online by link.' },
-      { id: 'cpu', label: 'VS COMPUTER', sub: 'Take on a computer opponent.' }],
+      { id: 'cpu', label: 'VS COMPUTER', sub: 'Take on a computer opponent.' },
+      { id: 'account', label: 'ACCOUNT', sub: 'Sign in to keep your unlocks on any device.' }],
     vs: [
       { id: 'local', label: 'SAME KEYBOARD', sub: 'Two players share this keyboard.' },
       { id: 'party', label: 'ONLINE PARTY', sub: 'Friends who open your link join your party.' },
@@ -6390,7 +6548,7 @@ WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
     sfx({ t: 'ok' });
     if (it.id === 'vs') openMenu('vs', 0);
     else if (it.id === 'back') openMenu('main', 1);
-    else if (it.id === 'stats') openStats();
+    else if (it.id === 'account') { openSheet('ACCOUNT', 'stats'); window.ZBR_ACCT.render($('stats')); }
     else openSelect(it.id);
   }
   function menuBack() { if (S.menu === 'vs') { sfx({ t: 'back' }); openMenu('main', 1); } }
@@ -6797,7 +6955,17 @@ WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
   }
   /* The secret fighter stays off the roster, and out of every random roll, until Shulminator has ten wins on this device. */
   var WKEY = 'zbr-shul-wins';
-  function shulWins() { try { return Math.max(0, parseInt(localStorage.getItem(WKEY), 10) || 0); } catch (e) { return 0; } }
+  /* The count is kept in this browser, under the player's name, so two people who share a browser each earn their own ten.
+     A count saved before names were used goes to the first name that asks for it. */
+  function wkey() { return WKEY + ':' + encodeURIComponent(String(S.name || 'Player').trim().toLowerCase()); }
+  function shulWins() {
+    if (window.ZBR_ACCT && window.ZBR_ACCT.uid()) return window.ZBR_ACCT.num('shulWins');      // signed in: the account's count
+    try {
+      var v = localStorage.getItem(wkey());
+      if (v == null && !localStorage.getItem(WKEY + '-moved')) { v = localStorage.getItem(WKEY); if (v != null) { localStorage.setItem(wkey(), v); localStorage.setItem(WKEY + '-moved', '1'); } }
+      return Math.max(0, parseInt(v, 10) || 0);
+    } catch (e) { return 0; }
+  }
   function locked(c) { return c >= 0 && c < CH.length && !!CH[c].secret && shulWins() < 10; }
   function rndCh() { var c; do c = rnd(CH.length); while (locked(c)); return c; }
   function nextCh(c, k) { var n = (c + (k || 1)) % CH.length; while (locked(n)) n = (n + 1) % CH.length; return n; }
@@ -6897,7 +7065,7 @@ WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
     S.phase = 'over'; S.overT = 0; S.winName = name; S.winMe = isMe; S.unlockMsg = '';
     var me0 = S.W && S.W.locals && S.W.locals[0];                   // ten wins as Shulminator unlock Sid
     if (me0 && me0.char === 0 && me0.ctrl !== 'cpu' && !me0.out && name && (S.mode === 'cpu' || S.mode === 'local' || (S.mode === 'party' && isMe))) {
-      var w0 = shulWins(), w1 = w0 + 1; try { localStorage.setItem(WKEY, String(w1)); } catch (e) {}
+      var w0 = shulWins(), w1 = w0 + 1; if (window.ZBR_ACCT && window.ZBR_ACCT.uid()) window.ZBR_ACCT.set('shulWins', w1); else try { localStorage.setItem(wkey(), String(w1)); } catch (e) {}
       S.unlockMsg = w1 === 10 ? 'A new fighter has joined the roster: Sid!' : w1 < 10 ? 'Shulminator wins: ' + w1 + ' of 10.' : '';
     }
     $('banner').textContent = 'GAME!'; sfx({ t: 'win' });
