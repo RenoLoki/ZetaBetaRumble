@@ -262,8 +262,9 @@ claude-header{display:flex;align-items:center;justify-content:flex-end;gap:8px;m
         <button class="btn go" id="btn-start" type="button" disabled>Start match</button>
         <button class="btn alt" id="btn-watch" type="button" hidden>Watch the match</button>
       </div>
-      <p class="note">Lobbies hold four players. Opening the site puts you in the first lobby with a free place. To bring a friend into this one, send them this link; if it is full they go to the next lobby.</p>
+      <p class="note">Lobbies hold four players. Opening Online Party puts you in the first lobby with a free place. To bring a friend into this one, send them this link; if it is full they go to the next lobby.</p>
       <div class="row"><input id="party-link" readonly aria-label="Party link" style="flex:1;min-width:0;font:inherit;padding:6px 8px;background:#1b1730;color:#fff4dc;border:3px solid #14101f"><button class="btn alt" id="btn-copy" type="button">Copy link</button></div>
+      <p class="note" id="party-net" aria-live="polite" style="margin-top:8px"></p>
     </aside>
     <aside class="panel side" id="side-infinite" hidden aria-labelledby="h-infinite">
       <h2 id="h-infinite">INFINITE MODE</h2>
@@ -395,12 +396,15 @@ WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
    PeerJS, and rooms are numbered lobbies of four. Opening the site puts you in the first lobby with a free place: lobby 1, then 2, and
    so on. A link ending in #lobby3 asks for lobby 3 and moves on from there if it is full. Whoever gets to a lobby first hosts it; the
    others connect to the host, who passes each player's state on. If the host leaves, the first player to notice takes the lobby over.
-   Everyone sends a short heartbeat, so a player whose page closed or went to sleep drops off the list within a few seconds. */
+   A page is only in a lobby while its player is on the Online Party screen or in a party match (the game says so through ZBR_PARTY), so
+   a tab left open somewhere else never holds a place or hosts.
+   Liveness is a ping from each guest that the host answers at once. The answer comes from the host's message handler, not from a timer,
+   because a browser slows a hidden tab's timers right down: a host in a background tab still answers, and nobody is dropped for it. */
 (function (g) {
   'use strict';
-  var PREFIX = 'zeta-beta-rumble-v2-lobby-', SEATS = 4, MAX_LOBBY = 40, BEAT = 2000, DEAD = 9000;
+  var PREFIX = 'zeta-beta-rumble-v3-lobby-', SEATS = 4, MAX_LOBBY = 40, BEAT = 2000, DEAD_HOST = 10000, DEAD_GUEST = 20000;
   var lobby = Math.max(1, Math.min(MAX_LOBBY, parseInt(((g.location.hash || '').match(/^#lobby(\d{1,2})$/i) || [])[1], 10) || 1));
-  var hostId = '', peer = null, up = null, links = {}, seen = {}, drops = {}, hostSeen = 0, isHost = false, live = false, timer = null, started = false;
+  var hostId = '', peer = null, up = null, links = {}, seen = {}, drops = {}, hostSeen = 0, unans = 0, isHost = false, live = false, timer = null, active = false, offT = null, why = '';
   var me = { peer: '', kind: 'viewer', isMe: true, sameTab: true, presence: {} }, others = Object.create(null), peersCb = null, connCb = null;
 
   /* Show which lobby this is: in the address, the invite box and the panel's heading. */
@@ -409,13 +413,23 @@ WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
     try { if (g.location.hash !== '#lobby' + lobby) g.history.replaceState(null, '', '#lobby' + lobby); } catch (e) {}
     if (box) box.value = g.location.href;
     if (h) h.textContent = 'ONLINE PARTY: LOBBY ' + lobby;
+    note();
+  }
+  /* One line under the invite link that says what the connection is doing, so a problem can be read off the screen. */
+  function note() {
+    var el = g.document.getElementById('party-net'), n = 0, k;
+    if (!el) return;
+    for (k in others) n++;
+    el.textContent = !active ? '' : live ? (isHost ? 'Connected: you are hosting lobby ' + lobby + '.' : 'Connected to lobby ' + lobby + '.') + (n ? ' ' + n + (n === 1 ? ' other player here.' : ' other players here.') : ' Nobody else is here yet.')
+      : 'Not connected yet: looking for lobby ' + lobby + '…' + (why ? ' (' + why + ')' : '');
   }
   function list() { var out = [me], k; for (k in others) out.push(others[k]); return out; }
   function fire(joined, updated, left) {
     if (!peersCb) return;
     try { peersCb({ peers: list(), joined: joined || [], updated: updated || [], left: left || [] }); } catch (e) { g.setTimeout(function () { throw e; }, 0); }
+    if ((joined && joined.length) || (left && left.length)) note();
   }
-  function setLive(v) { if (live !== v) { live = v; if (connCb) try { connCb(v); } catch (e) {} } }
+  function setLive(v) { if (live !== v) { live = v; if (connCb) try { connCb(v); } catch (e) {} } note(); }
   function okId(id) { return typeof id === 'string' && id.length > 0 && id.length < 80 && id !== '__proto__'; }
   function entry(id) { return others[id] || (others[id] = { peer: id, kind: 'viewer', isMe: false, sameTab: false, presence: {} }); }
   function merge(o, patch) {
@@ -426,47 +440,47 @@ WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
   function send(c, msg) { try { if (c && c.open) c.send(msg); } catch (e) {} }
   function cast(msg, except) { for (var k in links) if (k !== except) send(links[k], msg); }
   function shut() { var p = peer; peer = null; up = null; links = {}; seen = {}; drops = {}; isHost = false; if (p) try { p.destroy(); } catch (e) {} }
-  function retry(ms) { if (timer) return; setLive(false); timer = g.setTimeout(function () { timer = null; start(); }, ms || 1500); }
+  function retry(ms, reason) { if (reason) why = reason; if (timer || !active) return; setLive(false); timer = g.setTimeout(function () { timer = null; if (active) start(); }, ms || 1500); }
 
   /* First try to be the host by taking the room's own id. If it is taken, someone is hosting: join them instead. */
   function start() {
     var mine;
-    shut(); dropAll(); hostId = PREFIX + lobby;
-    try { mine = new g.Peer(hostId); } catch (e) { retry(4000); return; }
+    shut(); dropAll(); hostId = PREFIX + lobby; note();
+    try { mine = new g.Peer(hostId); } catch (e) { retry(4000, 'could not start'); return; }
     peer = mine;
-    mine.on('open', function () { if (peer !== mine) return; isHost = true; me.peer = hostId; label(); setLive(true); fire(); });
+    mine.on('open', function () { if (peer !== mine) return; isHost = true; me.peer = hostId; why = ''; label(); setLive(true); fire(); });
     mine.on('connection', function (c) { if (peer === mine) hostLink(c); else try { c.close(); } catch (e) {} });
     mine.on('disconnected', function () { if (peer === mine && isHost && !mine.destroyed) g.setTimeout(function () { if (peer === mine && !mine.destroyed) try { mine.reconnect(); } catch (e) {} }, 1500); });
     mine.on('error', function (err) {
       if (peer !== mine) return;
       if (err && err.type === 'unavailable-id') { shut(); join(); }
-      else if (!isHost || mine.destroyed) retry(2500);
+      else if (!isHost || mine.destroyed) retry(2500, 'party server: ' + ((err && err.type) || 'error'));
     });
   }
   function join() {
     var mine, wait;
-    try { mine = new g.Peer(); } catch (e) { retry(4000); return; }
+    try { mine = new g.Peer(); } catch (e) { retry(4000, 'could not start'); return; }
     peer = mine;
     mine.on('open', function (id) {
       var c;
       if (peer !== mine) return;
-      me.peer = id; hostSeen = Date.now(); c = mine.connect(hostId, { reliable: true, serialization: 'json' }); up = c;
-      wait = g.setTimeout(function () { if (peer === mine && !live) retry(300); }, 12000);          // the link never opened: start over
+      me.peer = id; hostSeen = Date.now(); unans = 0; c = mine.connect(hostId, { reliable: true, serialization: 'json' }); up = c;
+      wait = g.setTimeout(function () { if (peer === mine && !live) retry(300, 'the host of this lobby did not answer'); }, 12000);          // the link never opened: start over
       c.on('open', function () { if (peer === mine) send(c, { t: 'hello', p: me.presence }); });
       c.on('data', function (m) { if (peer === mine) fromHost(m); });
-      c.on('close', function () { g.clearTimeout(wait); if (peer === mine) retry(500 + Math.random() * 1000); });
-      c.on('error', function () { g.clearTimeout(wait); if (peer === mine) retry(1500); });
+      c.on('close', function () { g.clearTimeout(wait); if (peer === mine) retry(500 + Math.random() * 1000, 'the link to the host closed'); });
+      c.on('error', function (e) { g.clearTimeout(wait); if (peer === mine) retry(1500, 'link error: ' + ((e && e.type) || 'unknown')); });
     });
-    mine.on('error', function (err) { g.clearTimeout(wait); if (peer === mine) retry(err && err.type === 'peer-unavailable' ? 300 + Math.random() * 900 : 2500); });
+    mine.on('error', function (err) { g.clearTimeout(wait); if (peer === mine) retry(err && err.type === 'peer-unavailable' ? 300 + Math.random() * 900 : 2500, err && err.type === 'peer-unavailable' ? 'the host just left' : 'party server: ' + ((err && err.type) || 'error')); });
   }
   function fromHost(m) {
     var k, e, fresh, joined = [];
     if (!m || typeof m !== 'object') return;
     hostSeen = Date.now();
-    if (m.t === 'full') { lobby = lobby >= MAX_LOBBY ? 1 : lobby + 1; if (timer) { g.clearTimeout(timer); timer = null; } start(); return; }      // no place here: try the next lobby
-    if (m.t === 'bye') { retry(300 + Math.random() * 700); return; }                                                                 // the host is leaving
+    if (m.t === 'full') { lobby = lobby >= MAX_LOBBY ? 1 : lobby + 1; why = ''; if (timer) { g.clearTimeout(timer); timer = null; } start(); return; }      // no place here: try the next lobby
+    if (m.t === 'bye') { retry(300 + Math.random() * 700, 'the host left'); return; }                                                                 // the host is leaving
     if (m.t === 'all' && m.peers && typeof m.peers === 'object') {
-      others = Object.create(null); label();
+      others = Object.create(null); why = ''; label();
       for (k in m.peers) if (Object.prototype.hasOwnProperty.call(m.peers, k) && okId(k) && k !== me.peer) { e = entry(k); merge(e.presence, m.peers[k]); joined.push(e); }
       setLive(true); fire(joined);
     } else if ((m.t === 'join' || m.t === 'u') && okId(m.id) && m.id !== me.peer) {
@@ -488,20 +502,35 @@ WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
         send(c, { t: 'all', peers: all }); cast({ t: 'join', id: id, p: e.presence }, id); fire([e]);
       } else if (links[id] === c) {
         seen[id] = Date.now();
-        if (m.t === 'p' && others[id]) { e = others[id]; merge(e.presence, m.p); cast({ t: 'u', id: id, p: m.p }, id); fire(null, [e]); }
+        if (m.t === 'hb') send(c, { t: 'ok' });                       // answered here and now, whatever this tab's timers are doing
+        else if (m.t === 'p' && others[id]) { e = others[id]; merge(e.presence, m.p); cast({ t: 'u', id: id, p: m.p }, id); fire(null, [e]); }
         else if (m.t === 'bye') { gone(); try { c.close(); } catch (e3) {} }
       }
     });
     c.on('close', gone); c.on('error', gone);
   }
-  /* The heartbeat. The host drops anyone it has not heard from; a guest who has not heard from the host goes looking for the lobby again. */
+  /* Liveness. A guest pings every two seconds and gives up on a host that leaves a ping unanswered for ten seconds; the clock for that
+     starts at the first unanswered ping, so a guest whose own timers were asleep does not blame the host for it.
+     The host drops a guest it has heard nothing from for twenty seconds. */
   g.setInterval(function () {
     var now = Date.now(), k;
-    if (!peer) return;
-    if (isHost) { cast({ t: 'hb' }); for (k in links) if (now - (seen[k] || 0) > DEAD && drops[k]) { var c = links[k]; drops[k](); try { c.close(); } catch (e) {} } }
-    else if (live) { send(up, { t: 'hb' }); if (now - hostSeen > DEAD) retry(300 + Math.random() * 700); }
+    if (!peer || !active) return;
+    if (isHost) { for (k in links) if (now - (seen[k] || 0) > DEAD_GUEST && drops[k]) { var c = links[k]; drops[k](); try { c.close(); } catch (e) {} } }
+    else if (live) {
+      if (!unans || hostSeen >= unans) unans = now;
+      send(up, { t: 'hb' });
+      if (now - unans > DEAD_HOST) retry(300 + Math.random() * 700, 'the host stopped answering');
+    }
   }, BEAT);
   function leave() { if (isHost) cast({ t: 'bye' }); else send(up, { t: 'bye' }); shut(); }
+  /* The game calls this whenever its screen changes: true on the Online Party screen and in a party match, false everywhere else.
+     Leaving waits a moment, because the game passes through the menu between a match and the party screen. */
+  g.ZBR_LOBBY = function () { var n = 1, k; for (k in others) n++; return active && live ? { n: lobby, size: n } : null; };
+  g.ZBR_PARTY = function (on) {
+    if (offT) { g.clearTimeout(offT); offT = null; }
+    if (on) { if (!active) { active = true; why = ''; start(); } }
+    else if (active) offT = g.setTimeout(function () { offT = null; active = false; if (timer) { g.clearTimeout(timer); timer = null; } leave(); dropAll(); setLive(false); me.peer = ''; fire(); }, 1500);
+  };
 
   var room = {
     presence: function (patch) {
@@ -514,10 +543,9 @@ WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
   };
   g.claude = { use: function (name) {
     if (name !== 'room' || typeof g.Peer !== 'function') return Promise.resolve(null);
-    if (!started) { started = true; start(); }
     return Promise.resolve(room);
   } };
-  g.addEventListener('pagehide', leave);
+  g.addEventListener('pagehide', function () { if (active) leave(); });
 
   /* The invite row in the party panel. */
   function wire() {
@@ -614,7 +642,7 @@ window.ZBR_FIREBASE = {"apiKey": "AIzaSyCMdFNHkNPSGG3kC2GicK4feoQOb-KZnSs", "dat
       sess = { uid: j.localId, name: name, refresh: String(j.refreshToken || ''), token: String(j.idToken || ''), exp: Date.now() + (Number(j.expiresIn) || 3600) * 1000 };
       data = clean(parse(ls(DKEY + sess.uid))); dirty = {};
       if (create && seed > 0) data.unlocks.shulWins = seed;                      // a new account starts with the wins already earned under this name in this browser
-      keep(); wear(name);
+      keep(); wear(name); soon(800);
       if (create) return db('PUT', 'users/' + sess.uid, { name: name, made: Date.now(), unlocks: data.unlocks }).then(function () {}, function () { for (var k in data.unlocks) dirty[k] = data.unlocks[k]; });
       return sync().then(function () {}, function () {});
     });
@@ -651,7 +679,7 @@ window.ZBR_FIREBASE = {"apiKey": "AIzaSyCMdFNHkNPSGG3kC2GicK4feoQOb-KZnSs", "dat
       if (p.length) box.appendChild(el('p', 'By fighter: ' + p.join(', ') + '.', 'note'));
       box.appendChild(el('p', 'Your unlocks and best scores are saved to this account and follow you to any device you sign in on.', 'note'));
       row = el('div', null, 'row'); a = el('button', 'Sign out', 'btn alt'); a.type = 'button'; a.id = 'acct-out';
-      a.addEventListener('click', function () { out(); wear(''); msg = 'Signed out.'; door(); draw(); }); row.appendChild(a); box.appendChild(row);
+      a.addEventListener('click', function () { if (sess && sess.token) gone(sess.uid, sess.token); out(); wear(''); msg = 'Signed out.'; if (panel) panel.hidden = true; door(); draw(); }); row.appendChild(a); box.appendChild(row);
     } else {
       box.appendChild(el('p', why || 'Sign in to play online and to keep your unlocks on any device. New here? Pick a username and a password and press Create account.'));
       box.appendChild(field('Username', 'text', 'acct-name')); box.appendChild(field('Password', 'password', 'acct-pass'));
@@ -719,7 +747,72 @@ window.ZBR_FIREBASE = {"apiKey": "AIzaSyCMdFNHkNPSGG3kC2GicK4feoQOb-KZnSs", "dat
     }
   };
   if (g.claude && typeof g.claude.use === 'function') (function (was) { g.claude = { use: function (n) { return n === 'db' ? Promise.resolve(CFG ? STORE : null) : was(n); } }; })(g.claude.use);
-  function settle() { if (sess) wear(sess.name); door(); }
+  /* Who is online. Every signed-in page writes one small line about itself (name, fighter, what it is doing) every twenty seconds and
+     whenever that changes, and the main menu reads everyone's lines every eight seconds. A line older than a minute is someone who has
+     gone. This is separate from party play: being listed here does not put anyone in a lobby or take a place in one. */
+  var where = { s: 'boot', m: '', f: '' }, putAt = 0, putT = null, pollT = null, panel = null, rows = null, lastSent = '';
+  function line() {
+    var L = g.ZBR_LOBBY ? g.ZBR_LOBBY() : null;
+    return { n: sess.name, s: where.s, m: where.m, f: where.f, l: L ? L.n : 0, z: L ? L.size : 0 };
+  }
+  function says(o) {
+    var f = typeof o.f === 'string' && o.f ? o.f.slice(0, 16) : '', as = f ? ' as ' + f : '', lob = o.l > 0 ? 'lobby ' + (o.l | 0) : 'a lobby';
+    if (o.s === 'game') return o.m === 'practice' ? 'Practising' + (f ? ' with ' + f : '') : o.m === 'cpu' ? 'Fighting the computer' + as : o.m === 'infinite' ? 'Infinite mode' + as : o.m === 'local' ? 'Same-keyboard match' : o.m === 'party' ? 'Online match in ' + lob + as : o.m === 'spectate' ? 'Watching a match in ' + lob : 'In a match';
+    if (o.s === 'select') return o.m === 'party' ? 'In ' + lob + (o.z > 0 ? ' (' + Math.min(4, o.z | 0) + ' of 4)' : '') : 'Picking a fighter';
+    return 'On the menu';
+  }
+  function announce() {
+    var body;
+    if (!CFG || !sess) return;
+    body = line(); lastSent = JSON.stringify(body); body.t = { '.sv': 'timestamp' }; putAt = Date.now();
+    db('PUT', 'online/' + sess.uid, body).then(function () {}, function () {});
+  }
+  function soon(ms) { if (putT) g.clearTimeout(putT); putT = g.setTimeout(function () { putT = null; announce(); }, ms); }
+  function gone(uid, tok) {                                          // leaving: take the line away, even as the page closes
+    try { g.fetch(String(CFG.databaseURL).replace(/\/+$/, '') + '/online/' + uid + '.json?auth=' + encodeURIComponent(tok), { method: 'DELETE', keepalive: true }).then(function () {}, function () {}); } catch (e) {}
+  }
+  function showOnline(j) {
+    var list = [], k, o, mine = sess && j && j[sess.uid], now, li, a, b;
+    if (!panel || !sess) return;
+    now = mine && typeof mine.t === 'number' && putAt ? mine.t + (Date.now() - putAt) : 0;
+    if (j && typeof j === 'object') for (k in j) if (Object.prototype.hasOwnProperty.call(j, k) && j[k] && typeof j[k] === 'object' && typeof j[k].n === 'string' && typeof j[k].t === 'number') { list.push({ id: k, o: j[k] }); if (!mine && j[k].t > now) now = j[k].t; }
+    list = list.filter(function (e) { return now - e.o.t < 60000; });
+    list.sort(function (x, y) { return x.id === sess.uid ? -1 : y.id === sess.uid ? 1 : x.o.n < y.o.n ? -1 : 1; });
+    rows.textContent = '';
+    list.slice(0, 12).forEach(function (e) {
+      li = g.document.createElement('li'); a = g.document.createElement('b'); b = g.document.createElement('span');
+      a.textContent = e.o.n.replace(/[\u0000-\u001f<>]/g, '').slice(0, 12) + (e.id === sess.uid ? ' (you)' : ''); b.textContent = says(e.o);
+      li.appendChild(a); li.appendChild(b); rows.appendChild(li);
+    });
+    if (list.length > 12) { li = g.document.createElement('li'); li.textContent = 'and ' + (list.length - 12) + ' more'; rows.appendChild(li); }
+    panel.querySelector('p').textContent = list.length <= 1 ? 'Nobody else is online right now.' : '';
+    panel.hidden = false;
+  }
+  function poll() {
+    if (!CFG || !sess || where.s !== 'main' || g.document.hidden) return;
+    db('GET', 'online').then(showOnline, function () {});
+  }
+  function mount() {
+    var menu = g.document.getElementById('mainmenu'), st;
+    if (panel || !menu || !CFG) return;
+    st = g.document.createElement('style');
+    st.textContent = '#online{position:absolute;right:16px;top:64px;width:min(250px,calc(100% - 32px));padding:12px 12px 10px;z-index:2}#online h2{margin:0 0 8px}#online ul{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:6px}#online li{font-size:13px;line-height:1.25}#online li b{display:block}#online li span{display:block;opacity:.8}#online p{margin:0;font-size:12px;opacity:.8}@media (max-width:980px){#online{position:static;width:min(470px,100%)}}';
+    g.document.head.appendChild(st);
+    panel = g.document.createElement('aside'); panel.id = 'online'; panel.className = 'panel'; panel.hidden = true; panel.setAttribute('aria-label', 'Players online');
+    panel.appendChild(el('h2', 'ONLINE NOW')); rows = g.document.createElement('ul'); panel.appendChild(rows); panel.appendChild(el('p', ''));
+    menu.appendChild(panel);
+  }
+  /* The game says where the player is each time its screen changes. */
+  g.ZBR_WHERE = function (screen, mode, fighter) {
+    where = { s: String(screen || ''), m: String(mode || ''), f: String(fighter || '').slice(0, 16) };
+    if (!sess) return;
+    soon(where.s === 'select' && where.m === 'party' ? 3000 : 500);    // the lobby number is known a moment after the party screen opens
+    if (where.s === 'main') g.setTimeout(poll, 900);
+  };
+  g.setInterval(function () { if (sess && !g.document.hidden && (Date.now() - putAt > 20000 || JSON.stringify(line()) !== lastSent)) announce(); }, 5000);
+  g.setInterval(poll, 8000);
+  g.addEventListener('pagehide', function () { if (sess && sess.token && CFG) gone(sess.uid, sess.token); });
+  function settle() { mount(); if (sess) wear(sess.name); else if (panel) panel.hidden = true; door(); }
   if (g.document.readyState === 'loading') g.document.addEventListener('DOMContentLoaded', function () { g.setTimeout(settle, 0); }); else g.setTimeout(settle, 0);
   if (sess) g.setTimeout(function () { settle(); sync().then(function () {}, function () {}); }, 1200);
 })(window);
@@ -6758,6 +6851,8 @@ window.ZBR_FIREBASE = {"apiKey": "AIzaSyCMdFNHkNPSGG3kC2GicK4feoQOb-KZnSs", "dat
     if (S.screen === 'select' && name !== 'select' && name !== 'game' && SEL.mode === 'party' && net.my.r) net.push({ r: 0 });
     musWant(name);
     S.screen = name; musSync();
+    if (window.ZBR_PARTY) window.ZBR_PARTY((name === 'select' && SEL.mode === 'party') || (name === 'game' && (S.mode === 'party' || S.mode === 'spectate')));
+    if (window.ZBR_WHERE) { var wc = CH[name === 'game' && S.mode !== 'demo' && S.W && S.W.locals[0] ? S.W.locals[0].char : S.ch]; window.ZBR_WHERE(name, name === 'game' ? S.mode : name === 'select' ? SEL.mode : '', wc.secret ? '???' : wc.name); }
     $('boot').hidden = name !== 'boot'; $('mainmenu').hidden = name !== 'main'; $('select').hidden = name !== 'select';
     $('chrome').hidden = name === 'game' || name === 'boot';
     closeSheet();
