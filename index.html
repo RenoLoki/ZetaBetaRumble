@@ -368,6 +368,7 @@ kbd{font-family:var(--body);font-weight:600;background:#fff7df;border:2px solid 
 </div>
 <script>
 window.ZBR_FIREBASE = {"apiKey": "AIzaSyCMdFNHkNPSGG3kC2GicK4feoQOb-KZnSs", "databaseURL": "https://zetabetarumble-default-rtdb.firebaseio.com"};
+window.ZBR_ICE = [];
 /* Party play through the Firebase Realtime Database. The game talks to a "room": it sets its own state and hears everyone else's.
    Here nothing connects one player's browser to another's. Each player writes their own state to the database and listens to their
    lobby there, so it works the same on any network: the same Wi-Fi, different Wi-Fi, a phone on mobile data.
@@ -386,13 +387,17 @@ window.ZBR_FIREBASE = {"apiKey": "AIzaSyCMdFNHkNPSGG3kC2GicK4feoQOb-KZnSs", "dat
    Each pair is separate: in one lobby a player can be direct with one opponent and through the database with another. */
 (function (g) {
   'use strict';
-  var SEATS = 4, MAX_LOBBY = 40, STALE = 12000, BEAT = 4000, GAP = 60, SV = { '.sv': 'timestamp' };
+  var SEATS = 4, MAX_LOBBY = 40, STALE = 12000, BEAT = 4000, GAP = 50, SV = { '.sv': 'timestamp' };
   var lobby = 0, linked = Math.max(0, Math.min(MAX_LOBBY, parseInt(((g.location.hash || '').match(/^#lobby(\d{1,2})$/i) || [])[1], 10) || 0));   // linked: the lobby an invite link asked for
   var mode = 'off', listT = null, lastList = null, said = '', ui = null;                                                                     // mode: off, browse, joining, in
   var tab = Math.random().toString(36).slice(2, 6) || 'tab0', myId = '', active = false, live = false, seated = false, gen = 0, es = null, offT = null, timer = null, why = '';
   var off = 0, tree = Object.create(null), others = Object.create(null), seenAt = Object.create(null), pending = {}, sent = {}, sending = false, lastSend = 0, pumpT = null, lastBeat = 0;
   var me = { peer: '', kind: 'viewer', isMe: true, sameTab: true, presence: {} }, peersCb = null, connCb = null;
   var FAST = { f: 1, pj: 1, lh: 1, pc: 1 }, RTC = g.RTCPeerConnection, links = Object.create(null), seq = 0, epoch = 0;
+  var fastPend = {}, fastSent = {}, dbSeq = 0, inflight = 0, fastT = null, lastFast = 0, sendAt = {}, dbLag = 0, tick = 0;
+  // Address finders for direct links, plus any relay servers the build was given (window.ZBR_ICE). A relay carries the fast traffic for
+  // two players whose networks will not let them connect straight to each other, far quicker than the database can.
+  var ICE = [{ urls: ['stun:stun.l.google.com:19302', 'stun:stun1.l.google.com:19302', 'stun:stun.cloudflare.com:3478'] }].concat(Array.isArray(g.ZBR_ICE) ? g.ZBR_ICE : []);
 
   function A() { return g.ZBR_ACCT || null; }
   function base() { return String(g.ZBR_FIREBASE.databaseURL).replace(/\/+$/, ''); }
@@ -424,10 +429,10 @@ window.ZBR_FIREBASE = {"apiKey": "AIzaSyCMdFNHkNPSGG3kC2GicK4feoQOb-KZnSs", "dat
     var el = g.document.getElementById('party-net'), n = 0, k;
     if (!el) return;
     for (k in others) n++;
-    el.textContent = mode === 'off' ? '' : mode === 'in' ? (live ? 'Connected to lobby ' + lobby + '.' + (n ? ' ' + n + (n === 1 ? ' other player here: ' : ' other players here: ') + how() + '.' : ' Nobody else is here yet.') : 'Connecting to lobby ' + lobby + '…' + (why ? ' (' + why + ')' : ''))
+    el.textContent = mode === 'off' ? '' : mode === 'in' ? (live ? 'Connected to lobby ' + lobby + '.' + (n ? ' ' + n + (n === 1 ? ' other player here: ' : ' other players here: ') + how() + '.' + (dbLag && relayed() ? ' Server delay about ' + Math.round(dbLag / 10) * 10 + ' ms.' : '') : ' Nobody else is here yet.') : 'Connecting to lobby ' + lobby + '…' + (why ? ' (' + why + ')' : ''))
       : mode === 'joining' ? 'Joining lobby ' + lobby + '…' : why ? 'Cannot read the lobby list yet (' + why + ').' : lastList ? 'The lobby list is live and refreshes every three seconds.' : 'Reading the lobby list…';
   }
-  function how() { var out = [], k; for (k in others) out.push(String(others[k].presence.n || 'Player').slice(0, 12) + (others[k].direct ? ' (direct link)' : ' (through the server)')); return out.join(', '); }
+  function how() { var out = [], k, L; for (k in others) { L = links[k]; out.push(String(others[k].presence.n || 'Player').slice(0, 12) + (others[k].direct ? ' (direct link' + (L && L.rtt ? ', ' + L.rtt + ' ms' : '') + ')' : ' (through the server' + (others[k].hz ? ', ' + others[k].hz + ' updates a second' : '') + ')')); } return out.join(', '); }
   function list() { var out = [me], k; for (k in others) out.push(others[k]); return out; }
   function fire(joined, updated, left) {
     if ((joined && joined.length) || (left && left.length)) note();
@@ -443,7 +448,8 @@ window.ZBR_FIREBASE = {"apiKey": "AIzaSyCMdFNHkNPSGG3kC2GicK4feoQOb-KZnSs", "dat
     if (es) { try { es.close(); } catch (e) {} es = null; }
     if (pumpT) { g.clearTimeout(pumpT); pumpT = null; }
     if (seated && myId) { drop('lobbies/' + lobby + '/' + myId); drop('seats/' + lobby + '/' + myId); }
-    seated = false; sending = false; pending = {}; sent = {};
+    if (fastT) { g.clearTimeout(fastT); fastT = null; }
+    seated = false; sending = false; pending = {}; sent = {}; fastPend = {}; fastSent = {}; inflight = 0; sendAt = {}; dbLag = 0;
     dropAll();
   }
   function retry(ms, reason) {                                       // lost the lobby: go back into the same one
@@ -531,7 +537,8 @@ window.ZBR_FIREBASE = {"apiKey": "AIzaSyCMdFNHkNPSGG3kC2GicK4feoQOb-KZnSs", "dat
   function encode(o) { var out = {}, k; for (k in o) if (Object.prototype.hasOwnProperty.call(o, k) && okKey(k)) out[k] = JSON.stringify(o[k] === undefined ? null : o[k]); return out; }
   function enter(my) {
     var p = encode(me.presence), k;
-    sent = {}; for (k in p) sent[k] = p[k]; pending = {};
+    for (k in FAST) delete p[k];                                    // the fast keys follow with the next frame, numbered
+    sent = {}; for (k in p) sent[k] = p[k]; pending = {}; fastPend = {}; fastSent = {};
     rq('PUT', 'lobbies/' + lobby + '/' + myId, { hb: SV, p: p }, true).then(function () {
       if (my !== gen) { drop('lobbies/' + lobby + '/' + myId); return; }
       seated = true; lastBeat = Date.now(); me.peer = myId; listen(my);
@@ -557,14 +564,14 @@ window.ZBR_FIREBASE = {"apiKey": "AIzaSyCMdFNHkNPSGG3kC2GicK4feoQOb-KZnSs", "dat
   function sigPath(id) { return 'lobbies/' + lobby + '/' + myId + '/sig/' + id; }
   function gathered(pc) {
     return new Promise(function (ok) {
-      var t = g.setTimeout(ok, 2500);
+      var t = g.setTimeout(ok, 3000);
       if (pc.iceGatheringState === 'complete') { g.clearTimeout(t); ok(); return; }
       pc.addEventListener('icegatheringstatechange', function () { if (pc.iceGatheringState === 'complete') { g.clearTimeout(t); ok(); } });
     });
   }
   function mark(id) {
     var o = others[id], d = !!(links[id] && links[id].open), k;
-    if (o && !!o.direct !== d) { o.direct = d; if (!d) for (k in FAST) delete sent[k]; note(); }     // back on the database for this player: send the fast keys there again
+    if (o && !!o.direct !== d) { o.direct = d; o.md = null; if (!d) for (k in FAST) delete fastSent[k]; note(); }     // back on the database for this player: send the fast keys there again
   }
   function lost(id, L, pc) {
     var was = L.open;
@@ -589,14 +596,16 @@ window.ZBR_FIREBASE = {"apiKey": "AIzaSyCMdFNHkNPSGG3kC2GicK4feoQOb-KZnSs", "dat
       var m = null, o = others[id], k, any = false;
       if (L.dc !== dc || !o) return;
       try { m = JSON.parse(ev.data); } catch (e) {}
+      if (m && typeof m.ping === 'number') { try { dc.send(JSON.stringify({ pong: m.ping })); } catch (e) {} return; }
+      if (m && typeof m.pong === 'number') { L.rtt = Math.max(1, Date.now() - m.pong); return; }
       if (!m || typeof m.q !== 'number' || m.q <= L.rq || !m.d || typeof m.d !== 'object') return;      // late or out of order: a newer one has already been used
       L.rq = m.q; seenAt[id] = Date.now();
       for (k in m.d) if (FAST[k] === 1 && Object.prototype.hasOwnProperty.call(m.d, k)) { o.presence[k] = m.d[k]; any = true; }
-      if (any) fire(null, [o]);
+      if (any) { o.cnt = (o.cnt | 0) + 1; if (typeof m.t === 'number') stamp(o, m.t); fire(null, [o]); }
     };
   }
   function newPc(id, L) {
-    var pc = new RTC({ iceServers: [{ urls: 'stun:stun.l.google.com:19302' }] });
+    var pc = new RTC({ iceServers: ICE });
     L.pc = pc; L.dc = null; L.open = false; L.answered = false;
     pc.onconnectionstatechange = function () { if (L.pc === pc && (pc.connectionState === 'failed' || pc.connectionState === 'closed')) lost(id, L, pc); };
     if (L.dead) g.clearTimeout(L.dead);
@@ -636,6 +645,14 @@ window.ZBR_FIREBASE = {"apiKey": "AIzaSyCMdFNHkNPSGG3kC2GicK4feoQOb-KZnSs", "dat
       pc.setRemoteDescription({ type: 'answer', sdp: m.s }).then(noop, function () { lost(id, L, pc); });
     }
   }
+  /* When was this update sent, on this page's clock? The sender stamps each one with its own clock. The smallest gap ever seen between
+     that stamp and its arrival here is the trip at its quickest; adding it to a stamp gives a time that has the sender's steady rhythm
+     and none of the line's stutter. The game spaces fighters out by these times, so updates that arrive in a clump do not make one. */
+  function stamp(o, t) {
+    var now = g.performance.now(), d = now - t;
+    if (o.md == null || d < o.md) o.md = d; else o.md += Math.min(1, Math.max(0, now - o.mt) * 0.001);
+    o.mt = now; o.st = t + o.md;
+  }
   function relayed() { var k; for (k in others) if (!(links[k] && links[k].open)) return true; return false; }   // is anyone here still reading this player from the database?
 
   /* The lobby as the database describes it. Every event names a path and the new data there; apply it, then see who it touched. */
@@ -654,34 +671,64 @@ window.ZBR_FIREBASE = {"apiKey": "AIzaSyCMdFNHkNPSGG3kC2GicK4feoQOb-KZnSs", "dat
     if (first) for (k in tree) touch[k] = 1; else if (segs.length) touch[segs[0]] = 1;
     if (first) { why = ''; setLive(true); }
     for (id in touch) if (id !== myId && okKey(id)) { if (!first) seenAt[id] = now; refresh(id); }
+    if (!first && touch[myId] && tree[myId] && tree[myId].p && typeof tree[myId].p.f === 'string') {       // this page's own write coming back: how long did the round trip take?
+      k = parseInt(tree[myId].p.f, 10);
+      if (sendAt[k]) { dbLag = dbLag ? dbLag * 0.8 + (now - sendAt[k]) * 0.2 : now - sendAt[k]; for (id in sendAt) if (+id <= k) delete sendAt[id]; }
+    }
   }
   function alive(id, node) { return Date.now() - Math.max(seenAt[id] || 0, node && typeof node.hb === 'number' ? node.hb - off : 0) < STALE; }
   function refresh(id) {
-    var node = tree[id], o = others[id], fresh, changed = false, k, p;
+    var node = tree[id], o = others[id], fresh, changed = false, fast = false, k, p, raw, i, q;
     if (!node || typeof node !== 'object' || !alive(id, node)) { if (o) { unlink(id); delete others[id]; fire(null, null, [o]); } return; }
-    fresh = !o; if (!o) o = others[id] = { peer: id, kind: 'viewer', isMe: false, sameTab: false, direct: false, presence: {}, raw: {} };
+    fresh = !o; if (!o) o = others[id] = { peer: id, kind: 'viewer', isMe: false, sameTab: false, direct: false, presence: {}, raw: {}, dq: {}, cnt: 0, hz: 0, st: 0, md: null, mt: 0 };
     p = node.p && typeof node.p === 'object' ? node.p : {};
-    for (k in p) if (Object.prototype.hasOwnProperty.call(p, k) && okKey(k) && typeof p[k] === 'string' && o.raw[k] !== p[k] && !(o.direct && FAST[k] === 1)) { o.raw[k] = p[k]; try { o.presence[k] = JSON.parse(p[k]); changed = true; } catch (e) {} }   // over a direct link the fast keys come that way, and the database's copy is older
+    for (k in p) if (Object.prototype.hasOwnProperty.call(p, k) && okKey(k) && typeof p[k] === 'string' && o.raw[k] !== p[k]) {
+      raw = p[k];
+      if (FAST[k] === 1) {                                           // a fast key: numbered by its sender. Over a direct link it comes that way instead; an older number than the last one used arrived out of order
+        if (o.direct) continue;
+        i = raw.indexOf('|'); q = i > 0 ? parseInt(raw, 10) : 0; o.raw[k] = raw;
+        if (!(q > (o.dq[k] || 0))) continue;
+        o.dq[k] = q; if (k === 'f') { q = +raw.slice(raw.indexOf(',') + 1, i); if (q > 0) stamp(o, q); } raw = raw.slice(i + 1); fast = true;
+      } else o.raw[k] = raw;
+      try { o.presence[k] = JSON.parse(raw); changed = true; } catch (e) {}
+    }
+    if (fast) o.cnt = (o.cnt | 0) + 1;
     for (k in o.raw) if (!Object.prototype.hasOwnProperty.call(p, k) && !(o.direct && FAST[k] === 1)) { delete o.raw[k]; delete o.presence[k]; changed = true; }
     if (fresh) fire([o]); else if (changed) fire(null, [o]);
     link(id);
   }
 
-  /* Sending. The game sets state far more often than it is worth writing, so changes pile up and go out as one write, the next one
-     only after the last has been answered and never more than about sixteen a second. Only keys whose value has changed are sent. */
+  /* Sending, in two lanes.
+     The slow keys (name, fighter, ready, the match itself) must arrive in the order they were set, so they go one write at a time, the
+     next only after the last has been answered.
+     The fast keys (position, attack, projectiles) are sent twenty times a second without waiting for answers, up to four writes in the
+     air at once, because waiting for each answer would cut the rate to a few a second on a slow line. Each write carries a number, and
+     a reader ignores a number older than the last one it used, so two writes that arrive the wrong way round do no harm. */
   function pump() {
-    var body = {}, any = false, k, wait, batch, my = gen;
+    var body = {}, any = false, k, batch, my = gen;
     if (!seated || sending) return;
     for (k in pending) { any = true; break; }
     if (!any) return;
-    wait = GAP - (Date.now() - lastSend);
-    if (wait > 0) { if (!pumpT) pumpT = g.setTimeout(function () { pumpT = null; pump(); }, wait); return; }
     batch = pending; pending = {}; for (k in batch) body[k] = batch[k];
     sending = true; lastSend = Date.now();
     rq('PATCH', 'lobbies/' + lobby + '/' + myId + '/p', body, true).then(function () { if (my !== gen) return; sending = false; pump(); }, function () {
       if (my !== gen) return;
       sending = false; for (k in batch) if (!Object.prototype.hasOwnProperty.call(pending, k)) pending[k] = batch[k];
       g.setTimeout(pump, 400);
+    });
+  }
+  function pumpFast() {
+    var body = {}, any = false, k, wait, q, my = gen, done;
+    if (!seated) return;
+    for (k in fastPend) { any = true; break; }
+    if (!any) return;
+    wait = GAP - (Date.now() - lastFast);
+    if (wait > 0 || inflight >= 4) { if (!fastT) fastT = g.setTimeout(function () { fastT = null; pumpFast(); }, Math.max(8, wait)); return; }
+    q = ++dbSeq; wait = q + ',' + Math.round(g.performance.now()) + '|'; for (k in fastPend) body[k] = wait + fastPend[k]; fastPend = {};
+    lastFast = Date.now(); inflight++; sendAt[q] = lastFast;
+    rq('PATCH', 'lobbies/' + lobby + '/' + myId + '/p', body, true).then(function () { if (my === gen) inflight--; }, function () {
+      if (my !== gen) return;
+      inflight--; for (k in body) delete fastSent[k];                  // lost: whatever the game sets next goes out again
     });
   }
   /* The heartbeat, and the sweep that drops players who have gone quiet. */
@@ -695,6 +742,10 @@ window.ZBR_FIREBASE = {"apiKey": "AIzaSyCMdFNHkNPSGG3kC2GicK4feoQOb-KZnSs", "dat
       rq('PATCH', 'lobbies/' + lobby + '/' + myId, { hb: SV }, true).then(noop, noop);
     }
     for (id in others) if (!alive(id, tree[id])) refresh(id);
+    tick++;
+    for (id in others) { others[id].hz = others[id].cnt | 0; others[id].cnt = 0; }                       // how many updates each player sent in the last second
+    if (tick % 2 === 0) for (id in links) if (links[id].open) try { links[id].dc.send(JSON.stringify({ ping: now })); } catch (e) {}
+    note();
   }, 1000);
 
   g.ZBR_LOBBY = function () { var n = 1, k; for (k in others) n++; return active && mode === 'in' && live ? { n: lobby, size: n } : null; };
@@ -717,12 +768,15 @@ window.ZBR_FIREBASE = {"apiKey": "AIzaSyCMdFNHkNPSGG3kC2GicK4feoQOb-KZnSs", "dat
       var fast = null, viaDb = relayed(), msg, id;
       if (patch && typeof patch === 'object') for (k in patch) if (Object.prototype.hasOwnProperty.call(patch, k) && okKey(k)) {
         me.presence[k] = patch[k];
-        if (FAST[k] === 1) { (fast || (fast = {}))[k] = patch[k]; if (!viaDb) { delete sent[k]; delete pending[k]; continue; } }   // everyone here has a direct link: keep it out of the database
         s = JSON.stringify(patch[k] === undefined ? null : patch[k]);
-        if (sent[k] !== s) { sent[k] = s; pending[k] = s; }
+        if (FAST[k] === 1) {
+          (fast || (fast = {}))[k] = patch[k];
+          if (!viaDb) { delete fastSent[k]; delete fastPend[k]; }      // everyone here has a direct link: keep it out of the database
+          else if (fastSent[k] !== s) { fastSent[k] = s; fastPend[k] = s; }
+        } else if (sent[k] !== s) { sent[k] = s; pending[k] = s; }
       }
-      if (fast && seated) { msg = null; for (id in links) if (links[id].open) { if (!msg) msg = JSON.stringify({ q: ++seq, d: fast }); try { links[id].dc.send(msg); } catch (e) {} } }
-      pump();
+      if (fast && seated) { msg = null; for (id in links) if (links[id].open) { if (!msg) msg = JSON.stringify({ q: ++seq, t: Math.round(g.performance.now()), d: fast }); try { links[id].dc.send(msg); } catch (e) {} } }
+      pump(); pumpFast();
       return Promise.resolve();
     },
     onPeers: function (fn) { peersCb = fn; fire(); return function () { peersCb = null; }; },
@@ -6466,8 +6520,13 @@ window.ZBR_FIREBASE = {"apiKey": "AIzaSyCMdFNHkNPSGG3kC2GicK4feoQOb-KZnSs", "dat
       if ((p.isMe && p.sameTab) || !p.presence || !Array.isArray(p.presence.f)) continue;
       b = net.bufs[p.peer] || (net.bufs[p.peer] = []);
       if (b.length && b[b.length - 1].f === p.presence.f) continue;
-      b.push({ t: now, f: p.presence.f, pj: p.presence.pj });
-      if (b.length > 14) b.shift();
+      if (!net.lag) net.lag = {};
+      var lq = net.lag[p.peer] || (net.lag[p.peer] = { d: p.direct ? 90 : 200, g: [], l: [] }), st0 = p.st > 0 ? p.st : now;      // st: when the sender sent it, on this page's clock, if the room knows; otherwise when it arrived
+      if (b.length && st0 - b[b.length - 1].t < 1500) { lq.g.push(Math.max(1, st0 - b[b.length - 1].t)); if (lq.g.length > 30) lq.g.shift(); }
+      lq.l.push(Math.max(0, now - st0)); if (lq.l.length > 60) lq.l.shift();
+      if (b.length && st0 <= b[b.length - 1].t) st0 = b[b.length - 1].t + 1;
+      b.push({ t: st0, f: p.presence.f, pj: p.presence.pj });
+      if (b.length > 32) b.shift();
     }
     for (i = 0; i < ch.left.length; i++) { delete net.bufs[ch.left[i].peer]; delete net.views[ch.left[i].peer]; }
   }
@@ -6537,7 +6596,10 @@ window.ZBR_FIREBASE = {"apiKey": "AIzaSyCMdFNHkNPSGG3kC2GicK4feoQOb-KZnSs", "dat
       p = net.peers[i];
       if (p.isMe && p.sameTab) continue;
       idx = match.ro.indexOf(p.peer); if (idx < 0) continue;
-      tr = now - (p.direct ? 90 : INTERP);                       // a direct link is quicker and steadier, so it needs less smoothing
+      if (!net.lag) net.lag = {};
+      var lg = net.lag[p.peer] || (net.lag[p.peer] = { d: p.direct ? 90 : 200, g: [], l: [] }), want = lg.d;      // smoothing that fits the line: show each player just far enough in the past that there are always two samples to draw between
+      if (lg.l.length >= 6) want = Math.max(p.direct ? 60 : 90, Math.min(600, Math.max.apply(null, lg.l) + (lg.g.length ? Math.max.apply(null, lg.g) : 50) * 1.05 + 15));
+      lg.d += (want - lg.d) * (want > lg.d ? 0.08 : 0.01); tr = now - lg.d;
       pr = p.presence || {}; b = net.bufs[p.peer];
       if (pr.m !== match.id || !b || !b.length) continue;
       v = net.views[p.peer] || (net.views[p.peer] = { key: p.peer, local: false, anim: 0, hcSeen: -1, stSeen: -1, x: 0, y: 0 });
@@ -6552,10 +6614,10 @@ window.ZBR_FIREBASE = {"apiKey": "AIzaSyCMdFNHkNPSGG3kC2GicK4feoQOb-KZnSs", "dat
         if (Math.abs(cx - ax) > 60 || Math.abs(cy - ay) > 60) k = k < 0.5 ? 0 : 1;
         v.x = ax + (cx - ax) * k; v.y = ay + (cy - ay) * k;
       } else {
-        k = Math.min(6, Math.max(0, (tr - a.t) / 16.667));
+        k = Math.min(2, Math.max(0, (tr - a.t) / 16.667));      // nothing newer has arrived: hold close to the last known spot. Guessing further ahead is what makes a fighter snap back
         v.x = ax + v.vx * k; v.y = v.grounded ? ay : ay + v.vy * k;
       }
-      if (v.act) v.af = Math.min(v.af + Math.min(3, Math.max(0, Math.floor((tr - a.t) / 16.667))), 200);
+      if (v.act) v.af = Math.min(v.af + Math.min(8, Math.max(0, Math.floor((tr - a.t) / 16.667))), 200);      // between two updates an attack keeps playing frame by frame, so a short hit is not skipped when updates are sparse
       v.name = cleanName(pr.n) || 'P' + (idx + 1); v.anim++; v.ctrl = 'net';
       if (v.spSeen === 0 && v.spirit) Wd.ev.push({ t: 'spirit', x: v.x, y: v.y - 14, slot: idx });
       if (v.fmSeen != null && v.fmSeen !== v.form) { if (CH[v.char].forms) Wd.ev.push({ t: 'swap', x: v.x, y: v.y - 12, slot: idx }); else if (CH[v.char].stances) Wd.ev.push({ t: 'stance', x: v.x, y: v.y - 14, slot: idx, form: v.form, col: RO.spec(v).tint[1] }); }
